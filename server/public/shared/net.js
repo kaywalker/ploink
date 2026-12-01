@@ -43,9 +43,76 @@
     if (debugEl) debugEl.textContent = debugLines.join('\n');
   }
 
-  /** Log the ICE state of a PeerJS connection (the WebRTC path between two phones). */
+  /** "host/mdns/udp": candidate type, address kind and protocol, without the address itself. */
+  function describeCandidate(c) {
+    const addr = c.address || c.ip || '';
+    let kind = 'hidden';
+    if (/\.local$/i.test(addr)) kind = 'mdns';
+    else if (/^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|169\.254\.)/.test(addr)) kind = 'lan';
+    else if (/^(fe80|fc|fd)/i.test(addr)) kind = 'lan6';
+    else if (addr.includes(':')) kind = 'v6';
+    else if (addr) kind = 'public';
+    return `${c.candidateType}/${kind}/${c.protocol}`;
+  }
+
+  /** Counts per candidate kind, e.g. "host/mdns/udp, srflx/public/udp x2" or "none". */
+  function summarize(list) {
+    const counts = new Map();
+    for (const c of list) counts.set(describeCandidate(c), (counts.get(describeCandidate(c)) || 0) + 1);
+    return [...counts].map(([k, n]) => (n > 1 ? `${k} x${n}` : k)).join(', ') || 'none';
+  }
+
+  /**
+   * Log the ICE state of a PeerJS connection (the WebRTC path between two phones). With ?netdebug
+   * it also logs which paths both sides offered once the connection fails or succeeds: PeerJS closes
+   * the RTCPeerConnection before reporting "failed", so the stats are sampled while ICE is checking.
+   */
   function watchIce(conn, who) {
-    if (DEBUG) conn.on('iceStateChanged', (state) => debug(`${who}: ICE ${state}`));
+    if (!DEBUG) return;
+    let last = null;
+    let timer = null;
+    const sample = async () => {
+      const pc = conn.peerConnection;
+      if (!pc || pc.signalingState === 'closed') return;
+      try {
+        const stats = await pc.getStats();
+        const local = [];
+        const remote = [];
+        let pair = null;
+        stats.forEach((s) => {
+          if (s.type === 'local-candidate') local.push(s);
+          else if (s.type === 'remote-candidate') remote.push(s);
+          else if (s.type === 'candidate-pair' && s.nominated && s.state === 'succeeded') pair = s;
+        });
+        const used = pair && [stats.get(pair.localCandidateId), stats.get(pair.remoteCandidateId)];
+        last = {
+          local: summarize(local),
+          remote: summarize(remote),
+          used: used && used[0] && used[1] ? `${describeCandidate(used[0])} -> ${describeCandidate(used[1])}` : null,
+        };
+      } catch { /* connection already gone */ }
+    };
+    const report = () => {
+      if (!last) return debug(`${who}: no ICE stats`);
+      debug(`${who}: remote offered ${last.remote}`);
+      debug(`${who}: local offered ${last.local}`);
+      if (last.used) debug(`${who}: using ${last.used}`);
+    };
+    conn.on('iceStateChanged', async (state) => {
+      debug(`${who}: ICE ${state}`);
+      if (state === 'checking' && !timer) timer = setInterval(sample, 700);
+      if (state === 'connected' || state === 'completed') {
+        clearInterval(timer);
+        timer = null;
+        await sample();
+        report();
+      } else if (state === 'failed' || state === 'closed') {
+        if (!timer) return; // already reported (closed after connected)
+        clearInterval(timer);
+        timer = null;
+        report();
+      }
+    });
   }
 
   // Read lazily: Pong switches rooms without reloading the page.
