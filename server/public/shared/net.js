@@ -12,7 +12,8 @@
 //
 // A link behaves like a WebSocket: addEventListener('open' | 'message' | 'close'),
 // send(string), close(), readyState (1 = open). link.role is 'server', 'host' or 'guest'.
-// Force a transport with ?net=server or ?net=p2p.
+// Force a transport with ?net=server or ?net=p2p. ?netdebug shows a log of the connection
+// steps on screen (for phones without a console).
 
 (function (root) {
   const PEER_PREFIX = 'ploink-v1-';
@@ -20,6 +21,32 @@
   const SILENCE_TIMEOUT_MS = 12_000;
   const CONNECT_TIMEOUT_MS = 12_000;
   const HB = '{"type":"__hb"}';
+
+  const DEBUG = /[?&]netdebug\b/.test(location.search);
+  const debugLines = [];
+  let debugEl = null;
+  /** One line in the on-screen connection log (?netdebug) and in the console. */
+  function debug(text) {
+    if (!DEBUG) return;
+    console.info('[ploink net]', text);
+    debugLines.unshift(`${(performance.now() / 1000).toFixed(1)}s ${text}`);
+    debugLines.length = Math.min(debugLines.length, 16);
+    if (!debugEl && document.body) {
+      debugEl = document.createElement('pre');
+      Object.assign(debugEl.style, {
+        position: 'fixed', left: '4px', bottom: '4px', zIndex: 9999, margin: 0, padding: '6px 8px',
+        maxWidth: 'calc(100vw - 8px)', font: '11px/1.35 ui-monospace, monospace', whiteSpace: 'pre-wrap',
+        color: '#b6ffb0', background: 'rgba(0, 0, 0, 0.75)', borderRadius: '6px', pointerEvents: 'none',
+      });
+      document.body.append(debugEl);
+    }
+    if (debugEl) debugEl.textContent = debugLines.join('\n');
+  }
+
+  /** Log the ICE state of a PeerJS connection (the WebRTC path between two phones). */
+  function watchIce(conn, who) {
+    if (DEBUG) conn.on('iceStateChanged', (state) => debug(`${who}: ICE ${state}`));
+  }
 
   // Read lazily: Pong switches rooms without reloading the page.
   const currentHash = () => location.hash.replace(/^#/, '');
@@ -152,6 +179,7 @@
       this.cleanups = [];
       this.start().catch((err) => {
         console.warn('[ploink] connection failed:', err && err.message ? err.message : err);
+      debug(`connection failed: ${err && (err.message || err.type) ? err.message || err.type : err}`);
         this.finish();
       });
     }
@@ -159,6 +187,7 @@
     async start() {
       const choice = chosenTransport();
       const useServer = choice === 'server' || (choice === 'auto' && await detectServer());
+      debug(`transport: ${useServer ? 'server' : 'p2p'} · room ${this.options.mode}-${this.options.code}`);
       if (useServer) {
         this.transport = 'server';
         this.startServer();
@@ -195,24 +224,42 @@
         this.timers.push(timeout);
         peer.on('open', () => {
           clearTimeout(timeout);
+          if (this.role === 'host') {
+            debug('host: back on the broker');
+            return;
+          }
+          debug('host: got the room id, hosting');
           this.hostGame();
           peer.on('connection', (conn) => {
-            conn.on('open', () => this.acceptPeer(conn));
+            debug('host: a guest is connecting');
+            watchIce(conn, 'host');
+            conn.on('open', () => {
+              debug('host: guest connected');
+              this.acceptPeer(conn);
+            });
+            conn.on('error', (err) => debug(`host: guest error ${err && err.type ? err.type : err}`));
           });
           // Keep the id reserved on the broker so new guests can still find us.
           peer.on('disconnected', () => {
+            debug('host: lost the broker, reconnecting');
             if (!peer.destroyed) setTimeout(() => !peer.destroyed && peer.reconnect(), 1000);
           });
           resolve();
         });
         peer.on('error', (err) => {
           clearTimeout(timeout);
+          debug(`peer error: ${err.type}`);
           if (err.type === 'unavailable-id' && !this.role) {
             // Somebody already hosts this room: join as a guest.
             peer.destroy();
             this.joinPeerAsGuest().then(resolve, reject);
           } else if (!this.role) {
             reject(err);
+          } else if (err.type === 'unavailable-id' && this.role === 'host') {
+            // While this page was away (locked phone, other app) the broker gave the room
+            // id to another phone, which now hosts. Staying here would leave two rooms
+            // that never see each other: start over, which joins the other host as a guest.
+            this.finish();
           } else {
             console.warn('[ploink] peer error:', err.type);
           }
@@ -229,11 +276,14 @@
         this.timers.push(timeout);
         peer.on('error', (err) => {
           clearTimeout(timeout);
+          debug(`guest: peer error ${err.type}`);
           reject(err);
           this.finish();
         });
         peer.on('open', () => {
+          debug('guest: on the broker, connecting to the host');
           const conn = peer.connect(this.peerId(), { serialization: 'raw', reliable: true });
+          watchIce(conn, 'guest');
           this.useGuestConnection(conn).then(() => {
             clearTimeout(timeout);
             resolve();
@@ -288,6 +338,7 @@
       let lastSeen = Date.now();
       return new Promise((resolve) => {
         conn.on('open', () => {
+          debug('guest: connected to the host');
           const beat = setInterval(() => {
             if (Date.now() - lastSeen > SILENCE_TIMEOUT_MS) {
               this.finish();
@@ -303,8 +354,14 @@
           lastSeen = Date.now();
           if (data !== HB) this.receive(String(data));
         });
-        conn.on('close', () => this.finish());
-        conn.on('error', () => this.finish());
+        conn.on('close', () => {
+          debug('guest: connection closed');
+          this.finish();
+        });
+        conn.on('error', (err) => {
+          debug(`guest: connection error ${err && err.type ? err.type : err}`);
+          this.finish();
+        });
       });
     }
 
@@ -340,6 +397,7 @@
 
     finish() {
       if (this.readyState === 3) return;
+      debug(`link closed (${this.role || 'no role'})`);
       this.readyState = 3;
       this.timers.forEach((t) => { clearTimeout(t); clearInterval(t); });
       this.cleanups.forEach((fn) => { try { fn(); } catch { /* ignore */ } });
@@ -379,7 +437,11 @@
     /**
      * @param {{mode: 'pong'|'blaster'|'gallery', code: string, wsPath: string, hub: object}} options
      */
-    open: (options) => new Link(options),
+    open: (options) => {
+      const link = new Link(options);
+      if (DEBUG) root.PloinkNet.lastLink = link; // for poking at it from the console
+      return link;
+    },
     detectServer,
     roomCodeFromHash,
     loadScript,
