@@ -1310,3 +1310,9 @@ body.ninja { background: #1b1035; }
 .net-details p { margin: 6px 0 0; line-height: 1.45; }
 .net-log { margin: 6px 0 0; max-height: 220px; overflow: auto; padding: 8px; border-radius: 8px; background: rgba(0, 0, 0, 0.45); color: #b6ffb0; font: 11px/1.4 ui-monospace, monospace; white-space: pre-wrap; }
 .net-actions { display: grid; gap: 8px; }
+.net-h { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.net-mini { padding: 2px 8px; font: inherit; font-size: 12px; font-weight: 600; color: var(--text); background: rgba(255, 255, 255, 0.08); border: 1px solid var(--line); border-radius: 999px; cursor: pointer; }
+.net-id { font-family: ui-monospace, monospace; letter-spacing: 0.06em; }
+.net-good { color: #7ee081; }
+.net-warn { color: #ffd23f; }
+.net-explain { margin: -4px 0 0; line-height: 1.45; }

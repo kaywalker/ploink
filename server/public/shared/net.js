@@ -72,20 +72,89 @@
     else if (/^(fe80|fc|fd)/i.test(addr)) kind = 'lan6';
     else if (addr.includes(':')) kind = 'v6';
     else if (addr) kind = 'public';
-    return { type: c.candidateType, kind, protocol: c.protocol };
+    const info = { type: c.candidateType || c.type, kind, protocol: c.protocol };
+    const net = networkId(addr, kind);
+    if (net) info.net = net;
+    return info;
   }
   const candidateKey = (c) => `${c.type}/${c.kind}/${c.protocol}`;
 
-  /** Distinct candidate kinds with counts: [{type, kind, protocol, count}]. */
+  /** The first four groups of an IPv6 address (its /64 network), expanded. */
+  function v6Prefix(addr) {
+    const [head, tail = ''] = addr.split('::');
+    const left = head ? head.split(':') : [];
+    const right = tail ? tail.split(':') : [];
+    const groups = addr.includes('::') ? [...left, ...Array(8 - left.length - right.length).fill('0'), ...right] : left;
+    return groups.slice(0, 4).map((g) => parseInt(g, 16).toString(16)).join(':');
+  }
+
+  /**
+   * Short id of the network behind a public address: the IPv4 address (= the internet line,
+   * i.e. the router) or the IPv6 /64 (= the network segment; guest networks get their own).
+   * Two phones can compare it without showing the address on screen.
+   */
+  function networkId(addr, kind) {
+    let text;
+    if (kind === 'public') text = `4/${addr}`;
+    else if (kind === 'v6') text = `6/${v6Prefix(addr)}`;
+    else return null;
+    let h = 0x811c9dc5; // FNV-1a
+    for (const ch of `ploink:${text}`) h = Math.imul(h ^ ch.charCodeAt(0), 0x01000193) >>> 0;
+    return h.toString(36).toUpperCase().padStart(4, '0').slice(-4);
+  }
+
+  /** Distinct candidate kinds with counts and network ids: [{type, kind, protocol, count, nets}]. */
   function groupCandidates(list) {
     const groups = new Map();
     for (const raw of list) {
       const c = candidateInfo(raw);
       const key = candidateKey(c);
-      if (groups.has(key)) groups.get(key).count += 1;
-      else groups.set(key, { ...c, count: 1 });
+      if (!groups.has(key)) groups.set(key, { type: c.type, kind: c.kind, protocol: c.protocol, count: 0, nets: [] });
+      const g = groups.get(key);
+      g.count += 1;
+      if (c.net && !g.nets.includes(c.net)) g.nets.push(c.net);
     }
     return [...groups.values()];
+  }
+
+  /**
+   * Which paths this device offers on its own, measured with a throwaway WebRTC connection
+   * to a public STUN server (nothing is sent to other players). Resolves within ~3 s to
+   * {candidates: groups, error}.
+   */
+  function probeNetwork() {
+    return new Promise((resolve) => {
+      let pc;
+      try {
+        pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+      } catch (err) {
+        resolve({ candidates: [], error: 'WebRTC nicht verfügbar' });
+        return;
+      }
+      const found = [];
+      let done = false;
+      const finish = (error = null) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        pc.close();
+        resolve({ candidates: groupCandidates(found), error });
+      };
+      const timer = setTimeout(() => finish(), 3000);
+      pc.onicecandidate = (e) => {
+        if (!e.candidate) return finish();
+        const c = e.candidate;
+        // Older Safari has no address/type fields on RTCIceCandidate: read the SDP line.
+        const parts = (c.candidate || '').split(' ');
+        found.push({
+          address: c.address || parts[4],
+          type: c.type || parts[7],
+          protocol: (c.protocol || parts[2] || '').toLowerCase(),
+        });
+      };
+      pc.createDataChannel('probe');
+      pc.createOffer().then((offer) => pc.setLocalDescription(offer)).catch((err) => finish(String(err && err.message || err)));
+    });
   }
 
   /** "host/mdns/udp, srflx/public/udp x2" or "none" (for the log). */
@@ -593,6 +662,7 @@
         log: debugLines.slice(),
       };
     },
+    probeNetwork,
     /** Call fn whenever the connection info changes; returns an unsubscribe function. */
     onInfo(fn) {
       infoListeners.add(fn);
