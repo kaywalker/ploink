@@ -1254,3 +1254,59 @@ body.ninja { background: #1b1035; }
   font: 600 11px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace;
   pointer-events: none;
 }
+
+/* Connection panel (net-panel.js), opened from a game menu. */
+.menu-item em[data-level="warn"] { color: #ffd23f; }
+.menu-item em[data-level="bad"] { color: #ff8a8a; }
+.net-sheet {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: grid;
+  place-items: start center;
+  overflow-y: auto;
+  padding: calc(var(--safe-top, 0px) + 16px) 16px calc(var(--safe-bottom, 0px) + 16px);
+  background: rgba(10, 6, 20, 0.7);
+}
+.net-sheet[hidden] { display: none; }
+.net-card {
+  width: 100%;
+  max-width: 440px;
+  display: grid;
+  gap: 12px;
+  padding: 18px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 22px;
+  color: var(--text);
+  text-align: left;
+}
+.net-title { margin: 0; text-align: center; font-size: 20px; }
+.net-body { display: grid; gap: 12px; min-width: 0; }
+.net-summary { display: grid; gap: 4px; padding: 10px 12px; border-radius: 12px; font-size: 14px; background: rgba(255, 255, 255, 0.06); }
+.net-summary span { color: var(--muted); font-size: 13px; }
+.net-summary.ok { background: rgba(126, 224, 129, 0.14); }
+.net-summary.warn, .net-summary.wait { background: rgba(255, 210, 63, 0.14); }
+.net-summary.bad { background: rgba(255, 138, 138, 0.16); }
+.net-facts { width: 100%; border-collapse: collapse; font-size: 13px; }
+.net-facts th { width: 34%; padding: 3px 8px 3px 0; font-weight: 600; color: var(--muted); text-align: left; vertical-align: top; }
+.net-facts td { padding: 3px 0; overflow-wrap: anywhere; }
+.net-h { margin: 4px 0 0; font-size: 15px; }
+.net-attempts { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.net-attempt { display: grid; gap: 4px; padding: 10px 12px; border: 1px solid var(--line); border-left-width: 4px; border-radius: 10px; font-size: 13px; }
+.net-attempt.ok { border-left-color: #7ee081; }
+.net-attempt.wait { border-left-color: #ffd23f; }
+.net-attempt.bad { border-left-color: #ff8a8a; }
+.net-attempt.muted { opacity: 0.7; }
+.net-attempt-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 10px; }
+.net-line { margin: 0; line-height: 1.6; }
+.net-label { color: var(--muted); }
+.net-muted { color: var(--muted); font-size: 12px; }
+.net-chip { display: inline-block; padding: 0 7px; margin: 1px 0; border-radius: 999px; font-size: 12px; line-height: 20px; background: rgba(255, 255, 255, 0.1); white-space: nowrap; }
+.net-chip.bad { background: rgba(255, 138, 138, 0.22); color: #ffb3b3; }
+.net-hint { margin: 2px 0 0; padding: 6px 8px; border-radius: 8px; font-size: 12px; line-height: 1.45; background: rgba(255, 210, 63, 0.12); color: #ffe48a; }
+.net-details { font-size: 13px; color: var(--muted); }
+.net-details summary { cursor: pointer; font-weight: 700; color: var(--text); }
+.net-details p { margin: 6px 0 0; line-height: 1.45; }
+.net-log { margin: 6px 0 0; max-height: 220px; overflow: auto; padding: 8px; border-radius: 8px; background: rgba(0, 0, 0, 0.45); color: #b6ffb0; font: 11px/1.4 ui-monospace, monospace; white-space: pre-wrap; }
+.net-actions { display: grid; gap: 8px; }

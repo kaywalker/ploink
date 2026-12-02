@@ -23,14 +23,34 @@
   const HB = '{"type":"__hb"}';
 
   const DEBUG = /[?&]netdebug\b/.test(location.search);
+  const LOG_LINES = 60;
+  const MAX_ATTEMPTS = 8;
   const debugLines = [];
   let debugEl = null;
-  /** One line in the on-screen connection log (?netdebug) and in the console. */
+  /** What the connection panel (net-panel.js) shows: the current link and its WebRTC attempts. */
+  const netInfo = { link: null, attempts: [], nextAttempt: 1 };
+  const infoListeners = new Set();
+  let infoQueued = false;
+  /** Tell the panel something changed (batched to one call per task). */
+  function infoChanged() {
+    if (infoQueued) return;
+    infoQueued = true;
+    queueMicrotask(() => {
+      infoQueued = false;
+      for (const fn of infoListeners) { try { fn(); } catch { /* a broken listener must not stop the others */ } }
+    });
+  }
+
+  /**
+   * One line in the connection log. Always kept (the menu's connection panel shows it);
+   * with ?netdebug also on screen and in the console (for phones without a console).
+   */
   function debug(text) {
+    debugLines.unshift(`${(performance.now() / 1000).toFixed(1)}s ${text}`);
+    debugLines.length = Math.min(debugLines.length, LOG_LINES);
+    infoChanged();
     if (!DEBUG) return;
     console.info('[ploink net]', text);
-    debugLines.unshift(`${(performance.now() / 1000).toFixed(1)}s ${text}`);
-    debugLines.length = Math.min(debugLines.length, 16);
     if (!debugEl && document.body) {
       debugEl = document.createElement('pre');
       Object.assign(debugEl.style, {
@@ -40,11 +60,11 @@
       });
       document.body.append(debugEl);
     }
-    if (debugEl) debugEl.textContent = debugLines.join('\n');
+    if (debugEl) debugEl.textContent = debugLines.slice(0, 16).join('\n');
   }
 
-  /** "host/mdns/udp": candidate type, address kind and protocol, without the address itself. */
-  function describeCandidate(c) {
+  /** {type, kind, protocol} of an ICE candidate, without the address itself. */
+  function candidateInfo(c) {
     const addr = c.address || c.ip || '';
     let kind = 'hidden';
     if (/\.local$/i.test(addr)) kind = 'mdns';
@@ -52,25 +72,42 @@
     else if (/^(fe80|fc|fd)/i.test(addr)) kind = 'lan6';
     else if (addr.includes(':')) kind = 'v6';
     else if (addr) kind = 'public';
-    return `${c.candidateType}/${kind}/${c.protocol}`;
+    return { type: c.candidateType, kind, protocol: c.protocol };
+  }
+  const candidateKey = (c) => `${c.type}/${c.kind}/${c.protocol}`;
+
+  /** Distinct candidate kinds with counts: [{type, kind, protocol, count}]. */
+  function groupCandidates(list) {
+    const groups = new Map();
+    for (const raw of list) {
+      const c = candidateInfo(raw);
+      const key = candidateKey(c);
+      if (groups.has(key)) groups.get(key).count += 1;
+      else groups.set(key, { ...c, count: 1 });
+    }
+    return [...groups.values()];
   }
 
-  /** Counts per candidate kind, e.g. "host/mdns/udp, srflx/public/udp x2" or "none". */
-  function summarize(list) {
-    const counts = new Map();
-    for (const c of list) counts.set(describeCandidate(c), (counts.get(describeCandidate(c)) || 0) + 1);
-    return [...counts].map(([k, n]) => (n > 1 ? `${k} x${n}` : k)).join(', ') || 'none';
-  }
+  /** "host/mdns/udp, srflx/public/udp x2" or "none" (for the log). */
+  const summarize = (groups) => groups.map((g) => candidateKey(g) + (g.count > 1 ? ` x${g.count}` : '')).join(', ') || 'none';
 
   /**
-   * Log the ICE state of a PeerJS connection (the WebRTC path between two phones). With ?netdebug
-   * it also logs which paths both sides offered once the connection fails or succeeds: PeerJS closes
-   * the RTCPeerConnection before reporting "failed", so the stats are sampled while ICE is checking.
+   * Follow one WebRTC connection attempt (the path between two phones) for the connection
+   * panel and the log: ICE state, which paths both sides offered and which one is used.
+   * PeerJS closes the RTCPeerConnection before it reports "failed", so the stats are sampled
+   * while ICE is still checking.
    */
-  function watchIce(conn, who) {
-    if (!DEBUG) return;
-    let last = null;
+  function trackAttempt(conn, side) {
+    const attempt = {
+      id: netInfo.nextAttempt++, side, startedAt: Date.now(), endedAt: null,
+      ice: 'new', open: false, outcome: null, error: null, local: null, remote: null, used: null,
+    };
+    netInfo.attempts.unshift(attempt);
+    netInfo.attempts.length = Math.min(netInfo.attempts.length, MAX_ATTEMPTS);
+    infoChanged();
+
     let timer = null;
+    let reported = false;
     const sample = async () => {
       const pc = conn.peerConnection;
       if (!pc || pc.signalingState === 'closed') return;
@@ -79,40 +116,68 @@
         const local = [];
         const remote = [];
         let pair = null;
+        let selectedId = null;
         stats.forEach((s) => {
           if (s.type === 'local-candidate') local.push(s);
           else if (s.type === 'remote-candidate') remote.push(s);
+          else if (s.type === 'transport' && s.selectedCandidatePairId) selectedId = s.selectedCandidatePairId;
           else if (s.type === 'candidate-pair' && s.nominated && s.state === 'succeeded') pair = s;
         });
-        const used = pair && [stats.get(pair.localCandidateId), stats.get(pair.remoteCandidateId)];
-        last = {
-          local: summarize(local),
-          remote: summarize(remote),
-          used: used && used[0] && used[1] ? `${describeCandidate(used[0])} -> ${describeCandidate(used[1])}` : null,
-        };
+        // The transport names the pair in use; Safari only marks it as nominated.
+        if (selectedId && stats.get(selectedId)) pair = stats.get(selectedId);
+        attempt.local = groupCandidates(local);
+        attempt.remote = groupCandidates(remote);
+        const l = pair && stats.get(pair.localCandidateId);
+        const r = pair && stats.get(pair.remoteCandidateId);
+        if (l && r) attempt.used = { local: candidateInfo(l), remote: candidateInfo(r) };
+        infoChanged();
       } catch { /* connection already gone */ }
     };
-    const report = () => {
-      if (!last) return debug(`${who}: no ICE stats`);
-      debug(`${who}: remote offered ${last.remote}`);
-      debug(`${who}: local offered ${last.local}`);
-      if (last.used) debug(`${who}: using ${last.used}`);
+    const stop = () => {
+      clearInterval(timer);
+      timer = null;
     };
+    const report = () => {
+      if (reported) return;
+      reported = true;
+      if (!attempt.local) return debug(`${side}: no ICE stats`);
+      debug(`${side}: remote offered ${summarize(attempt.remote)}`);
+      debug(`${side}: local offered ${summarize(attempt.local)}`);
+      if (attempt.used) debug(`${side}: using ${candidateKey(attempt.used.local)} -> ${candidateKey(attempt.used.remote)}`);
+    };
+    const end = (outcome) => {
+      if (attempt.endedAt) return;
+      stop();
+      attempt.endedAt = Date.now();
+      attempt.outcome = attempt.outcome || outcome;
+      report();
+      infoChanged();
+    };
+    timer = setInterval(sample, 700);
     conn.on('iceStateChanged', async (state) => {
-      debug(`${who}: ICE ${state}`);
-      if (state === 'checking' && !timer) timer = setInterval(sample, 700);
+      debug(`${side}: ICE ${state}`);
+      attempt.ice = state;
+      infoChanged();
       if (state === 'connected' || state === 'completed') {
-        clearInterval(timer);
-        timer = null;
+        stop();
         await sample();
         report();
-      } else if (state === 'failed' || state === 'closed') {
-        if (!timer) return; // already reported (closed after connected)
-        clearInterval(timer);
-        timer = null;
-        report();
+        setTimeout(sample, 1500); // the pair in use is sometimes named only a moment later
+      } else if (state === 'failed') {
+        end('failed');
       }
     });
+    conn.on('open', () => {
+      attempt.open = true;
+      infoChanged();
+    });
+    conn.on('error', (err) => {
+      attempt.error = err && err.type ? err.type : String(err);
+      if (attempt.error === 'negotiation-failed') attempt.outcome = 'failed';
+      infoChanged();
+    });
+    // Closed before it ever opened without an ICE failure: the link gave up waiting.
+    conn.on('close', () => end(attempt.open ? 'closed' : 'timeout'));
   }
 
   // Read lazily: Pong switches rooms without reloading the page.
@@ -299,7 +364,7 @@
           this.hostGame();
           peer.on('connection', (conn) => {
             debug('host: a guest is connecting');
-            watchIce(conn, 'host');
+            trackAttempt(conn, 'host');
             conn.on('open', () => {
               debug('host: guest connected');
               this.acceptPeer(conn);
@@ -350,7 +415,7 @@
         peer.on('open', () => {
           debug('guest: on the broker, connecting to the host');
           const conn = peer.connect(this.peerId(), { serialization: 'raw', reliable: true });
-          watchIce(conn, 'guest');
+          trackAttempt(conn, 'guest');
           this.useGuestConnection(conn).then(() => {
             clearTimeout(timeout);
             resolve();
@@ -440,6 +505,7 @@
     opened() {
       if (this.readyState !== 0) return;
       this.readyState = 1;
+      infoChanged();
       this.dispatchEvent(new Event('open'));
       requestWakeLock();
     }
@@ -506,8 +572,31 @@
      */
     open: (options) => {
       const link = new Link(options);
+      netInfo.link = link;
       if (DEBUG) root.PloinkNet.lastLink = link; // for poking at it from the console
+      infoChanged();
       return link;
+    },
+    /** Snapshot for the connection panel (net-panel.js). */
+    info() {
+      const link = netInfo.link;
+      const peer = link && link.peer;
+      return {
+        transport: link ? link.transport : null, // 'server' | 'peerjs' | null (not decided yet)
+        role: link ? link.role : null, // 'server' | 'host' | 'guest' | null
+        state: link ? link.readyState : null, // 0 connecting, 1 open, 3 closed
+        mode: link ? link.options.mode : null,
+        code: link ? link.options.code : null,
+        peerId: link ? link.peerId() : null,
+        broker: peer ? (peer.destroyed ? 'gone' : peer.disconnected ? 'lost' : peer.open ? 'ok' : 'connecting') : null,
+        attempts: netInfo.attempts.map((a) => ({ ...a })),
+        log: debugLines.slice(),
+      };
+    },
+    /** Call fn whenever the connection info changes; returns an unsubscribe function. */
+    onInfo(fn) {
+      infoListeners.add(fn);
+      return () => infoListeners.delete(fn);
     },
     detectServer,
     roomCodeFromHash,

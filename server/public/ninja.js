@@ -2456,6 +2456,20 @@
   FS.onChange(renderFs);
   renderFs();
 
+  // Connection panel (net-panel.js): how this phone is paired with the others.
+  const netBtn = $('netinfo');
+  const NetPanel = window.PloinkNetPanel;
+  if (NetPanel) {
+    NetPanel.onStatus((text, level) => {
+      const em = netBtn.querySelector('em');
+      em.textContent = text;
+      em.dataset.level = level;
+    });
+    netBtn.addEventListener('click', () => NetPanel.open());
+  } else {
+    netBtn.hidden = true;
+  }
+
   // Leaving: sign off at the hub so the ninja disappears at once, then back to the start.
   const leaveConfirm = $('leave-confirm');
   function leaveGame() {
