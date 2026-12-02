@@ -109,7 +109,8 @@
     if (info.state === 3) return ['bad', '❌ Getrennt', 'Das Spiel verbindet sich gleich neu.'];
     if (info.transport === 'server') {
       return info.state === 1
-        ? ['ok', '✅ Verbunden mit dem Ploink-Server', 'Alle Handys laufen über den Server, nicht direkt.']
+        ? ['ok', `✅ Verbunden mit dem Ploink-Server (${location.host})`,
+          'Diese Seite kommt von einem eigenen Ploink-Server (z. B. lokal in Docker), deshalb läuft das Spiel über ihn statt direkt zwischen den Handys. Auf GitHub Pages gibt es keinen Server, dort verbinden sich die Handys direkt. Zum Testen der direkten Verbindung ?net=p2p an die Adresse hängen.']
         : ['wait', '⏳ Verbinde mit dem Ploink-Server …', ''];
     }
     if (info.role === 'host') {
@@ -139,7 +140,7 @@
     const info = Net().info();
     const [cls, head, detail] = summary(info);
     const facts = [
-      ['Übertragung', info.transport === 'server' ? 'Ploink-Server (WebSocket)' : info.transport === 'peerjs' ? 'direkt zwischen den Handys (WebRTC)' : '–'],
+      ['Übertragung', info.transport === 'server' ? `Ploink-Server ${location.host} (WebSocket)` : info.transport === 'peerjs' ? 'direkt zwischen den Handys (WebRTC)' : '–'],
       ['Rolle', ROLE[info.role] || '–'],
       ['Raum-ID', info.transport === 'peerjs' ? info.peerId : info.mode ? `${info.mode}-${info.code}` : '–'],
       ...(info.transport === 'peerjs' ? [['Vermittlung', BROKER[info.broker] || '–']] : []),
