@@ -49,11 +49,17 @@ the same two-digit room code.
   baking utensil (collected per phone in localStorage). Playing alone works as practice
   (a prize from 90 %). Every round brings a random recipe and difficulty: cookies with icing,
   marmalade cookies (cook jam on the stove), chocolate cookies (water bath), cakes (pick and grease
-  the tin, glaze, decorate top and side) and cream tortes (cut the sponge into layers, whip cream,
+  the tin, glaze, decorate top and side), tartes, 11 Christmas classics like Zimtsterne and cream tortes (cut the sponge into layers, whip cream,
   roast crunch in a pan, stack the layers, coat it in a cream colour of your choice, decorate top
   and side). Results show a percentage and
   a school grade. In the **free mode** (lobby switch) there is no recipe: choose cookies, cake or
   torte, with or without marmalade, and a jury rates taste, baking, decoration and creativity.
+  From 26 December 2026 up to 10 January 2027 a **New Year's edition** runs by itself: 16 kinds of
+  Berliner (weigh and roll the balls by hand, fry them in a pot of oil, turn them, cook the
+  filling yourself – marmalade, pudding, nougat … – and fill them with a syringe, hide mustard in
+  one), Berliner in the free mode (pick and cook any of 13 fillings) and silent
+  fireworks over the results. About nine out of ten recipes are Berliner then. Afterwards one
+  Berliner recipe stays.
 - **Pong** (`index.html`): a paddle at the bottom; the ball drops in from the top, bounces
   off the side walls and must be kept out of your goal. Return it through the top edge and
   it flies into a random other player's screen.
