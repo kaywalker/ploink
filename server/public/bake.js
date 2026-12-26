@@ -313,6 +313,7 @@
     crunch: 'Nüsse, Zucker und Butter in die Pfanne tippen, Herd an, rühren und goldbraun rösten.',
     assemble: 'Tippe die Schichten in der richtigen Reihenfolge – von unten nach oben.',
     top: 'Verzierung wählen und auf die Torte tippen. Antippen nimmt sie wieder weg.',
+    coat: 'Cremefarbe wählen, dann mit der Palette oben und am Rand glatt einstreichen.',
   };
 
   function hintFor(id) {
@@ -406,6 +407,7 @@
     crunch: (body) => buildStove(body, 'crunch'),
     assemble: buildAssemble,
     top: buildTop,
+    coat: buildCoat,
   };
 
   function el(tag, className, text) {
@@ -1971,6 +1973,9 @@
       case 'kreis':
         p.arc(0, 0, 0.92, 0, Math.PI * 2);
         break;
+      case 'rect': // the side of a torte, unrolled
+        p.rect(-1, -1, 2, 2);
+        break;
       case 'kasten': // loaf tin from above
         roundRectPath(p, -1, -0.5, 2, 1, 0.12);
         break;
@@ -3223,10 +3228,10 @@
         last = u;
         covered = grid.filter((g) => g.on).length / Math.max(1, grid.length);
       },
-      draw(ctx, cx, cy, R, alpha) {
+      draw(ctx, cx, cy, R, alpha, Ry = R) {
         ctx.save();
         ctx.translate(cx, cy);
-        ctx.scale(R, R);
+        ctx.scale(R, Ry);
         ctx.clip(path);
         ctx.globalAlpha = alpha;
         ctx.drawImage(canvas, -1.1, -1.1, 2.2, 2.2);
@@ -3951,6 +3956,185 @@
     };
   }
 
+  // -------------------------------------------------- coating the torte
+  /** Outside colours of a torte: the chosen cream where it is spread, sponge elsewhere. */
+  function torteColors(look) {
+    const cream = look.cream ? look.cream.color : '#fdfcf7';
+    if (!look.coat) return { top: cream, side: cream };
+    return {
+      top: H.mix(cream, look.coat.color, Math.min(1, look.coat.top / 0.85)),
+      side: H.mix('#f2d58c', look.coat.color, Math.min(1, look.coat.side / 0.85)),
+    };
+  }
+
+  function drawPaletteKnife(ctx, p, color) {
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.rotate(-0.6);
+    ctx.fillStyle = '#d9dee2';
+    rrect(ctx, -6, -46, 12, 46, 6);
+    ctx.fill();
+    ctx.fillStyle = color;
+    rrect(ctx, -6, -12, 12, 12, 5);
+    ctx.fill();
+    ctx.fillStyle = '#3b2416';
+    rrect(ctx, -5, -86, 10, 42, 4);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function buildCoat(body) {
+    let coat = null;
+    let view3 = 'top';
+    let topP = null;
+    let sideP = null;
+    let brushAt = null;
+    const look = myLook();
+    const layers = look.layers && look.layers.length ? look.layers : ['boden', 'sahne', 'boden'];
+
+    const palette = el('div', 'coat-palette');
+    const buttons = new Map();
+    for (const [id, c] of Object.entries(H.COATS)) {
+      const b = el('button', 'coat-btn');
+      b.type = 'button';
+      const sw = el('span', 'coat-swatch');
+      sw.style.background = c.color;
+      b.append(sw, el('span', 'coat-name', c.name.replace('creme', '')));
+      b.addEventListener('click', () => pick(id));
+      buttons.set(id, b);
+      palette.append(b);
+    }
+    const switcher = el('div', 'mode-switch view-switch');
+    const topBtn = el('button', '', '⬇️ Oben');
+    topBtn.type = 'button';
+    const sideBtn = el('button', '', '↔️ Rand');
+    sideBtn.type = 'button';
+    switcher.append(topBtn, sideBtn);
+    topBtn.addEventListener('click', () => { view3 = 'top'; update(); });
+    sideBtn.addEventListener('click', () => { view3 = 'side'; update(); });
+    const canvas = el('canvas', 'cut-canvas');
+    const meter = el('div', 'stir-meter');
+    const meterBar = el('span');
+    const meterText = el('small', '', 'Erst eine Cremefarbe wählen');
+    meter.append(meterBar, meterText);
+    body.append(palette, switcher, canvas, meter);
+    let view = fitCanvas(canvas);
+
+    function pick(id) {
+      if (id === coat) return;
+      if (coat && (topP.coverage > 0.02 || sideP.coverage > 0.02)) toast('Neue Farbe – jetzt nochmal von vorn einstreichen.');
+      coat = id;
+      topP = makePainter('kreis', H.COATS[id].color, 0.24);
+      sideP = makePainter('rect', H.COATS[id].color, 0.26);
+      sound('tick');
+      update();
+    }
+
+    function topGeo() {
+      const { w, h } = view;
+      const r = Math.min(w * 0.42, h * 0.42);
+      return { cx: w / 2, cy: h / 2, r };
+    }
+
+    function update() {
+      for (const [id, b] of buttons) b.classList.toggle('picked', id === coat);
+      topBtn.setAttribute('aria-pressed', String(view3 === 'top'));
+      sideBtn.setAttribute('aria-pressed', String(view3 === 'side'));
+      const t = topP ? topP.coverage : 0;
+      const sd = sideP ? sideP.coverage : 0;
+      meterBar.style.width = `${Math.round(((Math.min(t, 1) + Math.min(sd, 1)) / 2) * 100)}%`;
+      meterText.textContent = coat ? `Oben ${Math.round(t * 100)} % · Rand ${Math.round(sd * 100)} %` : 'Erst eine Cremefarbe wählen';
+      meter.classList.toggle('done', t >= 0.85 && sd >= 0.85);
+      draw();
+    }
+
+    function draw() {
+      const { ctx, w, h } = view;
+      ctx.clearRect(0, 0, w, h);
+      drawWorktop(ctx, w, h);
+      if (view3 === 'side') {
+        const G = sideGeo(w, h, true);
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.ellipse(G.x + G.w / 2, G.y + G.h + 6, G.w * 0.62, 14, 0, 0, Math.PI * 2);
+        ctx.fill();
+        const total = layers.reduce((sum, id) => sum + LAYER_HEIGHT[id], 0);
+        drawTorteSlice(ctx, layers, G.x + G.w / 2, G.y + G.h, G.w, G.h, look, G.h / total);
+        if (sideP) sideP.draw(ctx, G.x + G.w / 2, G.y + G.h / 2, G.w / 2, 1, G.h / 2);
+      } else {
+        const T = topGeo();
+        drawPlateBase(ctx, T.cx, T.cy, T.r * 1.12);
+        // the top layer before coating
+        const topId = layers[layers.length - 1];
+        ctx.fillStyle = topId === 'boden' ? '#f2d58c' : topId === 'crunch' ? (look.crunchColor || '#c98a3a') : topId === 'marmelade' ? (look.jamColor || '#c2185b') : (look.cream ? look.cream.color : '#fdfcf7');
+        ctx.beginPath();
+        ctx.arc(T.cx, T.cy, T.r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(170,150,120,0.55)';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        if (topP) topP.draw(ctx, T.cx, T.cy, T.r / 0.92, 1);
+      }
+      if (brushAt && coat) drawPaletteKnife(ctx, brushAt, H.COATS[coat].color);
+    }
+
+    function spread(e) {
+      const p = canvasPoint(canvas, e);
+      brushAt = p;
+      if (view3 === 'side') {
+        const G = sideGeo(view.w, view.h, true);
+        sideP.paintAt({ x: (p.x - (G.x + G.w / 2)) / (G.w / 2), y: (p.y - (G.y + G.h / 2)) / (G.h / 2) });
+      } else {
+        const T = topGeo();
+        const R = T.r / 0.92;
+        topP.paintAt({ x: (p.x - T.cx) / R, y: (p.y - T.cy) / R });
+      }
+      if (Math.random() < 0.12) sound('tick');
+      update();
+    }
+
+    let down = false;
+    canvas.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      if (!coat) {
+        toast('Erst oben eine Cremefarbe wählen.');
+        return;
+      }
+      try { canvas.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+      down = true;
+      topP.lift();
+      sideP.lift();
+      spread(e);
+    });
+    canvas.addEventListener('pointermove', (e) => { if (down) spread(e); });
+    const end = () => {
+      down = false;
+      brushAt = null;
+      if (topP) {
+        topP.lift();
+        sideP.lift();
+      }
+      draw();
+    };
+    canvas.addEventListener('pointerup', end);
+    canvas.addEventListener('pointercancel', end);
+
+    update();
+    return {
+      collect: () => ({ coat, top: topP ? topP.coverage : 0, side: sideP ? sideP.coverage : 0 }),
+      check() {
+        if (!coat) return 'Noch keine Cremefarbe gewählt.';
+        if (topP.coverage < 0.85) return 'Oben ist die Torte noch nicht ganz eingestrichen.';
+        if (sideP.coverage < 0.85) return 'Der Rand ist noch nicht ganz eingestrichen.';
+        return null;
+      },
+      resize() {
+        view = fitCanvas(canvas);
+        draw();
+      },
+    };
+  }
+
   // ------------------------------------------------- decorating the torte
   function drawTopping(ctx, id, x, y, s, seed = 0) {
     ctx.save();
@@ -4067,19 +4251,21 @@
 
   /** A torte from above, with an optional explicit list of placed toppings. */
   function drawTorte(ctx, look, x, y, r, seed = 0, placed = null) {
-    const cream = look.cream || { color: '#fdfcf7', texture: 'smooth' };
+    const colors = torteColors(look);
+    const cream = { ...(look.cream || { color: '#fdfcf7', texture: 'smooth' }), color: colors.top };
+    if (look.coat && look.coat.top >= 0.5) cream.texture = 'smooth'; // the coat hides the cream underneath
     ctx.save();
     ctx.fillStyle = 'rgba(0,0,0,0.2)';
     ctx.beginPath();
     ctx.ellipse(x, y + r * 0.12, r, r * 0.95, 0, 0, Math.PI * 2);
     ctx.fill();
-    ctx.fillStyle = H.mix(cream.color, '#000000', 0.12);
+    ctx.fillStyle = H.mix(colors.side, '#000000', 0.12);
     ctx.beginPath();
     ctx.arc(x, y + r * 0.06, r, 0, Math.PI * 2);
     ctx.fill();
     const g = ctx.createRadialGradient(x - r * 0.3, y - r * 0.3, r * 0.1, x, y, r);
-    g.addColorStop(0, '#ffffff');
-    g.addColorStop(1, H.mix(cream.color, '#e8dcc2', 0.45));
+    g.addColorStop(0, H.mix(cream.color, '#ffffff', 0.3));
+    g.addColorStop(1, H.mix(cream.color, '#e8dcc2', 0.3));
     ctx.fillStyle = g;
     ctx.beginPath();
     ctx.arc(x, y, r, 0, Math.PI * 2);
@@ -4261,7 +4447,7 @@
     ctx.strokeStyle = '#7fa7d6';
     ctx.lineWidth = 2;
     ctx.stroke();
-    const body = torte ? (look.cream ? look.cream.color : '#fdfcf7') : look.color;
+    const body = torte ? torteColors(look).side : look.color;
     const g = ctx.createLinearGradient(G.x, 0, G.x + G.w, 0);
     g.addColorStop(0, H.mix(body, '#000000', 0.18));
     g.addColorStop(0.35, H.mix(body, '#ffffff', 0.15));
@@ -4320,7 +4506,7 @@
     const sideH = r * (torte ? 0.5 : 0.36);
     const path = shapePath(shape);
     const xmax = shape === 'kasten' ? 1 : shape === 'kreis' ? 0.92 : 0.95;
-    const body = torte ? (look.cream ? look.cream.color : '#fdfcf7') : look.color;
+    const body = torte ? torteColors(look).side : look.color;
     ctx.save();
     ctx.translate(x, y - sideH / 2);
     // shadow and bottom

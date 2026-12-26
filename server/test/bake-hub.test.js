@@ -70,6 +70,7 @@ function perfectSteps(recipe) {
     steps.crunch = { added: { [c.nut]: c.nutG, zucker: c.zuckerG, butter: c.butterG }, caramel: 1, burnt: 0 };
   }
   if (recipe.order) steps.assemble = { layers: recipe.order };
+  if (recipe.coat) steps.coat = { coat: recipe.coat, top: 1, side: 1 };
   if (recipe.top) {
     steps.top = {
       items: Object.fromEntries(recipe.top.map((t) => [t.id, t.count])),
@@ -190,6 +191,12 @@ async function testScoring() {
   assert.ok(missing.notes.some((n) => n.includes('Crunch fehlt')));
   const naked = hub.scoreStep('top', torte, hub.sanitizeStep('top', { items: { tupfen: 2, banane: 4 } }));
   assert.ok(naked.score < 40, `naked torte ${naked.score}`);
+  // coating: the right colour, all over
+  assert.ok(torte.stations.indexOf('coat') === torte.stations.indexOf('assemble') + 1);
+  const otherCoat = Object.keys(hub.COATS).find((c) => c !== torte.coat);
+  const patchy = hub.scoreStep('coat', torte, hub.sanitizeStep('coat', { coat: otherCoat, top: 0.5, side: 0.2 }));
+  assert.ok(patchy.score < 40 && patchy.notes.length === 3, `patchy coat ${patchy.score}`);
+  assert.equal(hub.lookOf({ coat: { coat: 'schoko', top: 1, side: 1 } }, torte).coat.color, hub.COATS.schoko.color);
   // the side counts too
   const perfectTorte = perfectSteps(torte);
   const noSide = hub.scoreStep('top', torte, hub.sanitizeStep('top', { items: perfectTorte.top.items, side: {} }));
@@ -340,12 +347,15 @@ async function testFreeMode() {
     jam: { added: { himbeere: 300, gelierzucker: 150 }, boilMinutes: 4, burnt: 0 },
     assemble: { layers: ['boden', 'marmelade', 'sahne', 'boden', 'sahne', 'boden', 'sahne'] },
     top: { items: { tupfen: 10, himbeere: 10 }, side: { mandel: 8 } },
+    coat: { coat: 'erdbeer', top: 1, side: 0.95 },
   };
   const sloppy = { ...lovely, cream: { ml: 400, vanille: 0, stiff: 1.7 }, layers: { cuts: [] }, top: { items: {}, side: {} } };
   const loved = hub.scoreFree(lovely, freeTorte);
   const meh = hub.scoreFree(sloppy, freeTorte);
   assert.ok(loved.total >= 80 && meh.total < loved.total - 20, `free torte ${loved.total} / ${meh.total}`);
   assert.ok(loved.scores.deko.notes.includes('Rand rundum verziert'));
+  assert.ok(loved.scores.deko.notes.includes('sauber eingestrichen'));
+  assert.ok(freeTorte.stations.includes('coat'));
   assert.ok(meh.scores.backkunst.notes.includes('Sahne zu Butter geschlagen'));
 
   // A room in free mode: no recipe numbers, the jury decides.
