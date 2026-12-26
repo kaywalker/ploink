@@ -30,6 +30,11 @@
     },
   };
 
+  // ?season=off / ?season=silvester previews the other half of the year. The hub decides, so
+  // this only works when this phone hosts the room (?net=p2p&season=off).
+  const seasonParam = new URLSearchParams(location.search).get('season');
+  if (seasonParam) H.CONFIG.season = seasonParam === 'silvester' ? 'silvester' : null;
+
   const roomCode = PloinkNet.roomCodeFromHash(); // "#42"
   if (!/^\d{2}$/.test(roomCode)) {
     location.replace('./');
@@ -137,6 +142,7 @@
       recipe = msg.recipe;
       stationList = recipe.stations || H.STATIONS;
     }
+    renderSeason(msg.season || null);
     renderRivals(msg.players);
     renderCrew(msg.players);
     renderUtensils();
@@ -147,6 +153,7 @@
     if (msg.phase !== 'results') {
       resultsEl.hidden = true;
       $('gift').hidden = true;
+      stopFireworks();
     }
 
     // Round numbers start at 1 again in a new room (server restart, new P2P host).
@@ -165,7 +172,7 @@
         localRound = msg.round;
         steps = rejoinSteps && mine.station > 0 ? rejoinSteps : {};
         rejoinSteps = null;
-        cookieList = cookiesFrom(steps.cut);
+        cookieList = steps.shape ? steps.shape.balls.map(() => 'kreis') : cookiesFrom(steps.cut);
         renderRecipe();
         enterStation(mine ? mine.station : 0);
         if (stationIndex === 0) openRecipe(true);
@@ -206,6 +213,38 @@
     }));
   }
 
+  /** One cake or torte instead of many pieces. */
+  const isBig = (r) => !!r && (r.kind === 'cake' || r.kind === 'torte');
+  const isBerliner = (r) => !!r && r.kind === 'berliner';
+
+  // ----------------------------------------------------- New Year's edition
+  let stopShow = null;
+  function stopFireworks() {
+    if (stopShow) stopShow();
+    stopShow = null;
+  }
+
+  /** Fireworks over the results; the better the bake, the bigger the show. */
+  function startFireworks(total) {
+    stopFireworks();
+    stopShow = PloinkFireworks.show($('fireworks'), {
+      seconds: 7 + total / 12,
+      power: 0.4 + total / 165,
+    });
+  }
+
+  function renderSeason(season) {
+    const on = season === 'silvester';
+    document.body.classList.toggle('silvester', on);
+    $('free-berliner').hidden = !on;
+    $('season-note').hidden = !on;
+    $('season-greeting').hidden = !on;
+    if (!on) return;
+    const newYear = Date.now() >= Date.UTC(2026, 11, 31, 23); // midnight in Germany
+    $('season-greeting').textContent = newYear ? '🎆 Frohes neues Jahr! 🎆' : '🎆 Guten Rutsch! 🎆';
+    $('season-note').textContent = `🎆 Silvester-Edition bis 9. Januar: ${H.BERLINER.length} Berliner-Rezepte – und Berliner im Freimodus!`;
+  }
+
   function renderMode(mode) {
     const free = mode === 'free';
     $('mode-recipe').setAttribute('aria-pressed', String(!free));
@@ -214,6 +253,8 @@
     const kind = (state && state.freeKind) || 'cookie';
     for (const b of document.querySelectorAll('#free-options [data-kind]')) b.setAttribute('aria-pressed', String(b.dataset.kind === kind));
     $('free-jam').checked = !!(state && state.freeJam);
+    // What goes into a Berliner is chosen at the stove: marmalade or something else.
+    $('free-jam-label').textContent = kind === 'berliner' ? '🍯 mit Füllung' : '🍓 mit Marmelade';
     $('rules-recipe').hidden = free;
     $('rules-free').hidden = !free;
     $('lobby-title').textContent = free ? 'Backt, was ihr wollt!' : 'Wer backt genauer nach Rezept?';
@@ -301,6 +342,10 @@
     roll: 'Mit dem Finger hoch und runter wischen. Die Dicke steht rechts.',
     cut: 'Ausstecher wählen, auf den Teig drücken (schieben geht auch) und loslassen. Antippen eines Plätzchens nimmt es wieder weg.',
     bake: 'Temperatur einstellen, Blech rein – und rechtzeitig wieder raus!',
+    shape: 'Teig abzupfen, bis das Gewicht stimmt – dann mit dem Finger kreisen, bis die Kugel rund ist.',
+    fry: 'Fett erhitzen, Berliner hineinlegen – nach der halben Zeit wenden und goldbraun wieder raus!',
+    cook: 'Zutaten in den Topf tippen, Herd hochdrehen, aufkochen lassen – und immer rühren!',
+    fill: 'Gedrückt halten, bis genug drin ist. Bei zu viel platzt der Berliner!',
     icing: 'Jetzt den Zuckerguss anrühren – genau wie den Teig.',
     color: 'Spritzbeutel wählen und Tropfen in den Guss geben. Raus geht nichts mehr!',
     jam: 'Früchte und Gelierzucker in den Topf tippen, Herd hochdrehen, sprudelnd kochen lassen – und im Topf rühren!',
@@ -317,9 +362,16 @@
   };
 
   function hintFor(id) {
-    if (id === 'plate' && recipe && recipe.kind && recipe.kind !== 'cookie') return `Tippe ${recipe.kind === 'torte' ? 'die Torte' : 'den Kuchen'} an, um sie auf die Tortenplatte zu heben.`;
-    if (id === 'sprinkle' && recipe && recipe.kind === 'cake') return recipe.icing || recipe.choc ? 'Streich die Glasur auf den Kuchen, dann die Streusel drauf.' : 'Bestäube den Kuchen mit Puderzucker.';
-    if (id === 'dough' && recipe && recipe.kind !== 'cookie') return `Rühr den ${recipe.kind === 'torte' ? 'Biskuitteig' : 'Rührteig'} an: ${HINTS.dough}`;
+    if (isBerliner(recipe)) {
+      if (id === 'plate') return 'Tippe die Berliner an, um sie auf den Teller zu legen.';
+      if (id === 'sprinkle') return recipe.icing || recipe.choc ? 'Streich die Glasur auf einen Berliner – die anderen macht der Küchengehilfe. Dann verzieren.' : 'Bestreu den großen Berliner – die anderen macht der Küchengehilfe.';
+      if (id === 'dough') return `Rühr den Hefeteig an: ${HINTS.dough}`;
+      if (id === 'cook') return recipe.free ? `Marmelade oder etwas anderes? Such dir eine Füllung aus. ${HINTS.cook}` : HINTS.cook;
+      return HINTS[id];
+    }
+    if (id === 'plate' && isBig(recipe)) return `Tippe ${recipe.kind === 'torte' ? 'die Torte' : 'den Kuchen'} an, um sie auf die Tortenplatte zu heben.`;
+    if (id === 'sprinkle' && recipe && recipe.kind === 'cake') return recipe.icing || recipe.choc || recipe.jam ? `Streich ${recipe.jam && !recipe.icing && !recipe.choc ? 'die Marmelade' : 'die Glasur'} auf den Kuchen, dann die Streusel drauf.` : 'Bestäube den Kuchen mit Puderzucker.';
+    if (id === 'dough' && isBig(recipe)) return `Rühr den ${recipe.kind === 'torte' ? 'Biskuitteig' : recipe.type === 'tarte' ? 'Mürbeteig' : 'Rührteig'} an: ${HINTS.dough}`;
     return HINTS[id];
   }
 
@@ -356,7 +408,7 @@
     $('station-kicker').textContent = `Schritt ${index + 1} / ${stationList.length}`;
     $('station-title').textContent = `${H.STATION_INFO[id].icon} ${H.STATION_INFO[id].title}`;
     $('station-hint').textContent = hintFor(id);
-    if (recipe && recipe.kind && recipe.kind !== 'cookie') cookieList = [formShape()]; // one cake instead of many cookies
+    if (isBig(recipe)) cookieList = [formShape()]; // one cake instead of many cookies
     bodyEl.replaceChildren();
     bodyEl.scrollTop = 0;
     toastsEl.replaceChildren();
@@ -394,10 +446,14 @@
     dough: (body) => buildMix(body, 'dough'),
     roll: buildRoll,
     cut: buildCut,
+    shape: buildShape,
     bake: buildBake,
+    fry: buildFry,
+    fill: buildFill,
     icing: (body) => buildMix(body, 'icing'),
     color: buildColor,
     jam: (body) => buildStove(body, 'jam'),
+    cook: (body) => buildStove(body, 'cook'),
     choc: (body) => buildStove(body, 'choc'),
     sprinkle: buildSprinkle,
     plate: buildPlate,
@@ -480,6 +536,7 @@
     staerke: { type: 'powder', color: '#fffbe6' },
     zitrone: { type: 'spoon', color: '#f7e24a' },
     milch: { type: 'spoon', color: '#fbfbfb' },
+    hefe: { type: 'grain', color: '#c9a878' },
   };
   const EGGS_IN_CARTON = 6;
   const FONT = 'system-ui, -apple-system, sans-serif';
@@ -753,6 +810,27 @@
         shade(ctx, -bw / 2, top, bw, B - top);
         break;
       }
+      case 'hefe': {
+        // a paper sachet with a pinked edge
+        const bw = w * 0.66;
+        const top = B - h * 0.62;
+        ctx.fillStyle = '#f7ead0';
+        ctx.fillRect(-bw / 2, top, bw, B - top);
+        ctx.fillStyle = '#e8d3a6';
+        for (let i = 0; i < 6; i++) {
+          ctx.beginPath();
+          ctx.moveTo(-bw / 2 + (i * bw) / 6, top);
+          ctx.lineTo(-bw / 2 + ((i + 0.5) * bw) / 6, top - 3);
+          ctx.lineTo(-bw / 2 + ((i + 1) * bw) / 6, top);
+          ctx.fill();
+        }
+        ctx.fillStyle = '#c0562f';
+        ctx.fillRect(-bw / 2, top + (B - top) * 0.2, bw, (B - top) * 0.36);
+        tag(ctx, 'Hefe', top + (B - top) * 0.38, bw * 0.86, '#ffffff', 11, 900);
+        tag(ctx, '7 g', top + (B - top) * 0.77, bw * 0.8, '#c0562f', 9, 800);
+        shade(ctx, -bw / 2, top, bw, B - top);
+        break;
+      }
       case 'staerke':
         cardBox(ctx, w, h, { body: '#f5d142', band: '#2f6db5', text: ['Speise', 'stärke'], small: 'MAIS', width: 0.7, height: 0.86 });
         break;
@@ -857,7 +935,9 @@
       const side = 7;
       const slotW = (w - 2 * side) / 5;
       const slots = {};
-      Object.keys(H.INGREDIENTS).forEach((id, i) => {
+      // 15 places: yeast stands on the shelf for Berliner only, instead of the starch.
+      const away = isBerliner(recipe) ? 'staerke' : 'hefe';
+      Object.keys(H.INGREDIENTS).filter((id) => id !== away).forEach((id, i) => {
         const row = Math.floor(i / 5);
         const col = i % 5;
         const boardY = 6 + rowH * (row + 1) - 4;
@@ -940,6 +1020,7 @@
         drawPackage(ctx, id, s.w, s.h, eggsLeft());
         ctx.restore();
       }
+      if (document.body.classList.contains('silvester')) drawLights(ctx, w, L.shelfH + 1);
       // counter top
       const top = ctx.createLinearGradient(0, L.counterY, 0, h);
       top.addColorStop(0, '#c99c6b');
@@ -1900,6 +1981,288 @@
     };
   }
 
+  // ------------------------------------------------------------------ shaping
+  // Berliner are not cut out: pinch off some dough, watch the grams, roll it round.
+  function buildShape(body) {
+    const TURNS = 2.5; // circles until a piece is round
+    const want = recipe && recipe.balls ? recipe.balls.count : 6;
+    const color = H.doughColor(steps.dough ? steps.dough.added : {});
+    const total = H.doughMass(steps.dough ? steps.dough.added : {}) || 500; // skipped the dough? the helper made some
+    const balls = []; // { g, round, at }
+    let piece = null; // { g, round, spin }
+    let pinchAt = 0; // > 0 while pinching off
+    let rollFrom = null; // angle of the finger while rolling
+    let raf = 0;
+    let lastT = performance.now();
+
+    const canvas = el('canvas', 'decorate-canvas');
+    const meter = el('div', 'stir-meter');
+    const meterBar = el('span');
+    const meterText = el('small');
+    meter.append(meterBar, meterText);
+    const controls = el('div', 'fill-controls');
+    const less = el('button', 'scale-btn ghost', '− weniger');
+    const pinch = el('button', 'scale-btn pour', 'Halten: Teig abzupfen');
+    const put = el('button', 'scale-btn ok', '✓ Aufs Blech');
+    for (const b of [less, pinch, put]) b.type = 'button';
+    controls.append(less, pinch, put);
+    const counts = el('p', 'decorate-hint');
+    body.append(canvas, meter, counts, controls);
+    let view = fitCanvas(canvas);
+    let L = layout();
+
+    const used = () => balls.reduce((sum, b) => sum + b.g, 0) + (piece ? piece.g : 0);
+    const left = () => Math.max(0, total - used());
+
+    function layout() {
+      const { w, h } = view;
+      const top = h * 0.7;
+      const unit = Math.min(w * 0.16, h * 0.17); // radius of a 50 g ball
+      const spots = centreLastRow(trayLayout(Math.max(1, balls.length, want), w - 36, h - top - 18), w - 36).map((p) => ({ x: p.x + 18, y: p.y + top + 4, r: Math.min(p.r, 26) }));
+      return { top, unit, lump: { x: w * 0.23, y: top * 0.4 }, work: { x: w * 0.65, y: top * 0.56 }, spots };
+    }
+
+    const sizeOf = (g) => Math.cbrt(Math.max(0.5, g) / 50);
+    const lumpR = () => Math.min(view.w * 0.2, L.top * 0.34) * Math.cbrt(left() / total);
+
+    function update() {
+      put.disabled = !piece;
+      less.disabled = !piece;
+      pinch.disabled = balls.length >= H.MAX_BALLS || (left() < 1 && !pinchAt);
+      const pct = piece ? Math.round(piece.round * 100) : 0;
+      meterBar.style.width = `${pct}%`;
+      meterText.textContent = !piece ? 'Zupf ein Stück Teig ab' : pct > 0 ? `Rund: ${pct} %` : 'Jetzt mit dem Finger kreisen';
+      const n = balls.length;
+      counts.textContent = n ? `${n} ${n === 1 ? 'Kugel' : 'Kugeln'}: ${balls.map((b) => b.g).join(' · ')} g` : 'Fertige Kugel antippen = zurück in den Teig.';
+    }
+
+    function startPinch() {
+      if (pinchAt) return;
+      if (balls.length >= H.MAX_BALLS) {
+        toast('Das Blech ist voll.');
+        return;
+      }
+      if (left() < 1) {
+        toast('Der Teig ist alle.');
+        return;
+      }
+      if (!piece) piece = { g: 0, round: 0, spin: 0 };
+      piece.g = Math.floor(piece.g) + 1; // a tap is one gram
+      piece.round = Math.min(piece.round, 0.5); // more dough: roll it again
+      pinchAt = performance.now();
+      pinch.classList.add('holding');
+      sound('plop');
+      update();
+    }
+
+    function stopPinch() {
+      if (!pinchAt) return;
+      pinchAt = 0;
+      if (piece) piece.g = Math.max(1, Math.floor(piece.g));
+      pinch.classList.remove('holding');
+      update();
+    }
+
+    function toTray() {
+      if (!piece) return;
+      stopPinch();
+      balls.push({ g: Math.round(piece.g), round: piece.round, at: performance.now() });
+      piece = null;
+      rollFrom = null;
+      sound('plop');
+      vibrate(15);
+      L = layout();
+      update();
+    }
+
+    function tick(dt, now) {
+      if (!pinchAt || !piece) return;
+      const held = (now - pinchAt) / 1000;
+      if (held < 0.2) return;
+      piece.g += Math.min(left(), dt * (8 + 16 * Math.min(1, held / 1.5)));
+      if (Math.random() < dt * 8) sound('tick');
+      if (left() <= 0) {
+        stopPinch();
+        toast('Der Teig ist alle.');
+      }
+    }
+
+    /** Raw dough: lumpy as long as it is not rolled. */
+    function drawDough(ctx, x, y, r, round, spin, seed) {
+      const rough = (1 - round) * 0.16;
+      const edge = () => {
+        ctx.beginPath();
+        for (let i = 0; i <= 40; i++) {
+          const a = (i / 40) * Math.PI * 2;
+          const k = 1 + rough * (0.6 * Math.sin(a * 3 + seed) + 0.4 * Math.sin(a * 5 + seed * 2.3));
+          ctx.lineTo(Math.cos(a + spin) * r * k, Math.sin(a + spin) * r * k);
+        }
+        ctx.closePath();
+      };
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.fillStyle = 'rgba(60,30,10,0.25)';
+      ctx.beginPath();
+      ctx.ellipse(r * 0.06, r * 0.8, r * 0.95, r * 0.36, 0, 0, Math.PI * 2);
+      ctx.fill();
+      const g = ctx.createRadialGradient(-r * 0.35, -r * 0.4, r * 0.1, 0, 0, r * 1.15);
+      g.addColorStop(0, H.mix(color, '#ffffff', 0.55));
+      g.addColorStop(0.55, color);
+      g.addColorStop(1, H.mix(color, '#7a4a1c', 0.4));
+      ctx.fillStyle = g;
+      edge();
+      ctx.fill();
+      // folds that disappear while rolling
+      ctx.globalAlpha = 1 - round;
+      ctx.strokeStyle = H.mix(color, '#7a4a1c', 0.45);
+      ctx.lineWidth = Math.max(1, r * 0.045);
+      ctx.lineCap = 'round';
+      ctx.rotate(spin);
+      for (const [a, d] of [[0.4, 0.45], [2.5, 0.35], [4.3, 0.5]]) {
+        ctx.beginPath();
+        ctx.arc(Math.cos(a + seed) * r * d, Math.sin(a + seed) * r * d, r * 0.3, a, a + 1.5);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    function render(now) {
+      const { ctx, w, h } = view;
+      ctx.clearRect(0, 0, w, h);
+      drawWorktop(ctx, w, h);
+      // flour on the worktop
+      const rng = seeded(5);
+      ctx.fillStyle = 'rgba(255,255,255,0.32)';
+      for (let i = 0; i < 90; i++) {
+        const a = rng() * Math.PI * 2;
+        const d = Math.sqrt(rng()) * L.unit * 2.1;
+        ctx.fillRect(L.work.x + Math.cos(a) * d, L.work.y + Math.sin(a) * d * 0.8, 2, 2);
+      }
+      drawTray(ctx, 4, L.top - 6, w - 8, h - L.top + 2);
+      if (left() >= 1) drawDough(ctx, L.lump.x, L.lump.y, lumpR(), pinchAt ? 0.3 + 0.1 * Math.sin(now / 70) : 0.35, 0, 1);
+      ctx.fillStyle = '#4a2c12';
+      ctx.font = `800 13px ${FONT}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(left() >= 1 ? `noch ${Math.round(left())} g` : 'Teig alle', L.lump.x, L.lump.y + Math.min(w * 0.2, L.top * 0.34) + 18);
+      if (piece) {
+        const r = L.unit * sizeOf(piece.g);
+        drawDough(ctx, L.work.x, L.work.y, r, piece.round, piece.spin, 2);
+        if (!pinchAt && piece.round < 1) {
+          // where the finger goes, with a dot running ahead
+          ctx.strokeStyle = 'rgba(255,255,255,0.75)';
+          ctx.lineWidth = 2.5;
+          ctx.setLineDash([7, 8]);
+          ctx.beginPath();
+          ctx.arc(L.work.x, L.work.y, r * 0.62, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.setLineDash([]);
+          const a = now / 330;
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.arc(L.work.x + Math.cos(a) * r * 0.62, L.work.y + Math.sin(a) * r * 0.62, 5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      balls.forEach((b, i) => {
+        const to = L.spots[i];
+        const e = Math.min(1, (now - b.at) / 380);
+        const k = 1 - (1 - e) ** 3;
+        const from = L.unit * sizeOf(b.g);
+        drawDough(ctx, L.work.x + (to.x - L.work.x) * k, L.work.y + (to.y - L.work.y) * k - Math.sin(k * Math.PI) * 26, from + (to.r * Math.min(1.25, sizeOf(b.g)) - from) * k, b.round, i, i + 3);
+      });
+      // the scale
+      ctx.fillStyle = 'rgba(28,42,31,0.95)';
+      rrect(ctx, w - 84, 10, 74, 32, 8);
+      ctx.fill();
+      ctx.fillStyle = '#b8ff9d';
+      ctx.font = '800 19px ui-monospace, "SF Mono", Menlo, monospace';
+      ctx.textAlign = 'right';
+      ctx.fillText(`${piece ? Math.floor(piece.g) : 0} g`, w - 20, 27);
+    }
+
+    function frame(now) {
+      const dt = Math.min(0.05, (now - lastT) / 1000);
+      lastT = now;
+      tick(dt, now);
+      render(now);
+      raf = requestAnimationFrame(frame);
+    }
+
+    pinch.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      try { pinch.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+      startPinch();
+    });
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) pinch.addEventListener(type, stopPinch);
+    pinch.addEventListener('contextmenu', (e) => e.preventDefault());
+    holdRepeat(less, (dt, held, first) => {
+      if (!piece || (!first && held < 0.4)) return;
+      piece.g = Math.floor(piece.g) - 1;
+      if (piece.g < 1) piece = null;
+      sound('tick');
+      update();
+    });
+    put.addEventListener('click', toTray);
+
+    const angleOf = (p) => Math.atan2(p.y - L.work.y, p.x - L.work.x);
+    canvas.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      const p = canvasPoint(canvas, e);
+      if (p.y > L.top) {
+        const i = balls.findIndex((_, k) => Math.hypot(L.spots[k].x - p.x, L.spots[k].y - p.y) < Math.max(20, L.spots[k].r * 1.2));
+        if (i < 0) return;
+        balls.splice(i, 1);
+        sound('tick');
+        L = layout();
+        update();
+        return;
+      }
+      try { canvas.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+      if (Math.hypot(p.x - L.lump.x, p.y - L.lump.y) < Math.max(34, lumpR() * 1.1)) startPinch();
+      else if (piece) rollFrom = angleOf(p);
+    });
+    canvas.addEventListener('pointermove', (e) => {
+      if (rollFrom === null || !piece) return;
+      const p = canvasPoint(canvas, e);
+      const d = Math.hypot(p.x - L.work.x, p.y - L.work.y);
+      const a = angleOf(p);
+      const turn = Math.atan2(Math.sin(a - rollFrom), Math.cos(a - rollFrom));
+      rollFrom = a;
+      // Straight through the middle the angle jumps, far away nothing touches the dough.
+      if (d < 8 || d > L.unit * 2.4) return;
+      piece.spin += turn;
+      piece.round = Math.min(1, piece.round + Math.abs(turn) / (TURNS * Math.PI * 2));
+      if (Math.random() < 0.05) sound('tick');
+      if (piece.round >= 1) toTray();
+      else update();
+    });
+    const end = () => {
+      rollFrom = null;
+      stopPinch();
+    };
+    canvas.addEventListener('pointerup', end);
+    canvas.addEventListener('pointercancel', end);
+
+    update();
+    raf = requestAnimationFrame(frame);
+    return {
+      collect() {
+        cookieList = balls.map(() => 'kreis');
+        return { balls: balls.map(({ g, round }) => ({ g, round })) };
+      },
+      check() {
+        if (balls.length === 0) return 'Noch keine Kugeln geformt.';
+        return piece ? 'Da liegt noch ein Stück Teig, das nicht auf dem Blech ist.' : null;
+      },
+      cleanup: () => cancelAnimationFrame(raf),
+      resize() {
+        view = fitCanvas(canvas);
+        L = layout();
+      },
+    };
+  }
+
   function drawCutterIcon(canvas, shape) {
     const ctx = canvas.getContext('2d');
     ctx.clearRect(0, 0, canvas.width, canvas.height);
@@ -2128,6 +2491,45 @@
         for (let i = 0; i < 6; i++) ctx.fillRect(Math.cos(i * 2.1 + c * 6) * s * 0.8, Math.sin(i * 2.1 + c * 6) * s * 0.8, 1.2, 1.2);
         break;
       }
+      case 'zimtzucker':
+        for (let i = 0; i < 7; i++) {
+          ctx.fillStyle = i % 3 === 0 ? '#ffffff' : i % 3 === 1 ? '#a0582f' : '#d9b38c';
+          ctx.fillRect(Math.cos(i * 2.4 + c * 6) * s * (0.2 + i * 0.13), Math.sin(i * 2.4 + c * 6) * s * (0.2 + i * 0.13), s * 0.17, s * 0.17);
+        }
+        break;
+      case 'gold': {
+        // a thin flake that catches the light
+        const g = ctx.createLinearGradient(-s * 0.4, -s * 0.3, s * 0.4, s * 0.3);
+        g.addColorStop(0, '#b8860b');
+        g.addColorStop(0.45, '#fff3b0');
+        g.addColorStop(1, '#e0a92e');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.moveTo(-s * 0.4, -s * 0.05);
+        ctx.lineTo(-s * 0.05, -s * 0.34);
+        ctx.lineTo(s * 0.42, -s * 0.1);
+        ctx.lineTo(s * 0.12, s * 0.3);
+        ctx.closePath();
+        ctx.fill();
+        break;
+      }
+      case 'klee':
+        ctx.strokeStyle = '#2c7a3f';
+        ctx.lineWidth = Math.max(1, s * 0.12);
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.quadraticCurveTo(s * 0.1, s * 0.5, s * 0.35, s * 0.7);
+        ctx.stroke();
+        for (let i = 0; i < 4; i++) {
+          ctx.save();
+          ctx.rotate((i * Math.PI) / 2 + Math.PI / 4);
+          ctx.translate(0, -s * 0.33);
+          ctx.scale(s * 0.3, s * 0.3);
+          ctx.fillStyle = i % 2 ? '#3fae5a' : '#2f9a4c';
+          ctx.fill(shapePath('herz'));
+          ctx.restore();
+        }
+        break;
       case 'herzen':
         ctx.fillStyle = '#e63946';
         ctx.scale(s * 0.4, s * 0.4);
@@ -2144,6 +2546,10 @@
    * sprinkles: [] } (see PloinkBakeHub.lookOf).
    */
   function drawCookie(ctx, look, shape, x, y, r, seed = 0) {
+    if (look.kind === 'berliner') {
+      drawBerliner(ctx, look, shape, x, y, r, seed);
+      return;
+    }
     const path = shapePath(shape);
     const edge = Math.max(1.5, Math.min(10, (look.mm || 5) * 0.6)) * (r / 30);
     ctx.save();
@@ -2161,7 +2567,13 @@
     ctx.fillStyle = H.mix(look.color, '#000000', 0.3);
     ctx.fill(path);
     ctx.restore();
-    // top
+    drawCookieTop(ctx, look, shape, r, seed);
+    ctx.restore();
+  }
+
+  /** The upper side with glaze and sprinkles, around the origin. */
+  function drawCookieTop(ctx, look, shape, r, seed) {
+    const path = shapePath(shape);
     ctx.save();
     ctx.scale(r, r);
     ctx.fillStyle = look.color;
@@ -2220,12 +2632,99 @@
         drawSprinkle(ctx, spot.kind, spot.x * r, spot.y * r, r * 0.17, spot.a, spot.c);
       }
     }
+  }
+
+  /**
+   * A Berliner: a puffed-up body with the pale ring around the middle. look like a cookie
+   * plus { dough, under: colour of the lower side, fill: { color, burst } | null }.
+   */
+  function drawBerliner(ctx, look, shape, x, y, r, seed = 0) {
+    const path = shapePath(shape);
+    // Every ball was shaped by hand: its own size, and a little crooked if not rolled round.
+    const ball = look.balls && look.balls.length ? look.balls[seed % look.balls.length] : null;
+    if (ball) r *= ball.k;
+    const rise = r * (0.3 + 0.2 * Math.min(1, look.doneness || 0));
+    const pale = H.mix(look.dough || look.color, '#fff1d0', 0.55);
+    const slice = (dy, k, color) => {
+      ctx.save();
+      ctx.translate(0, dy);
+      ctx.scale(r * k, r * k);
+      ctx.fillStyle = color;
+      ctx.fill(path);
+      ctx.restore();
+    };
+    ctx.save();
+    ctx.translate(x, y);
+    if (ball && ball.round < 0.9) ctx.transform(1 + 0.16 * (1 - ball.round), 0, (seed % 2 ? 0.22 : -0.22) * (1 - ball.round), 1 - 0.14 * (1 - ball.round), 0, 0);
+    slice(rise + r * 0.09, 0.98, 'rgba(0,0,0,0.2)');
+    const n = 10;
+    for (let i = 0; i < n; i++) {
+      const t = i / n; // 0 bottom, 1 top
+      const base = t < 0.35 ? look.under || look.color : t < 0.62 ? pale : look.color;
+      slice(rise * (1 - t), 0.88 + 0.19 * Math.sin(Math.PI * (0.12 + 0.68 * t)), H.mix(base, '#3a1c08', 0.22 * (1 - t)));
+    }
+    if (look.fill) {
+      // where the syringe went in
+      const b = look.fill.burst ? 2.1 : 1;
+      ctx.fillStyle = look.fill.color;
+      ctx.beginPath();
+      ctx.ellipse(r * 0.62, rise * 0.62 + r * 0.72, r * 0.13 * b, r * 0.09 * b, -0.5, 0, Math.PI * 2);
+      ctx.fill();
+      if (look.fill.burst) {
+        for (const [dx, dy, k] of [[0.86, 0.75, 0.1], [0.5, 0.98, 0.08], [0.95, 0.5, 0.06]]) {
+          ctx.beginPath();
+          ctx.arc(r * dx, rise * 0.62 + r * dy, r * k, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+    drawCookieTop(ctx, look, shape, r, seed);
+    ctx.restore();
+  }
+
+  /** A string of coloured lights for the New Year's edition. */
+  function drawLights(ctx, w, y) {
+    ctx.save();
+    ctx.strokeStyle = '#22331f';
+    ctx.lineWidth = 1.5;
+    const span = w / 4;
+    ctx.beginPath();
+    for (let i = 0; i < 4; i++) {
+      ctx.moveTo(i * span, y);
+      ctx.quadraticCurveTo((i + 0.5) * span, y + 20, (i + 1) * span, y);
+    }
+    ctx.stroke();
+    for (let i = 0; i < 4; i++) {
+      for (let k = 1; k <= 4; k++) {
+        const t = k / 5;
+        const bx = (i + t) * span;
+        const by = y + 40 * t * (1 - t) + 4;
+        const color = BUNT[(i * 4 + k) % BUNT.length];
+        const g = ctx.createRadialGradient(bx, by, 0, bx, by, 11);
+        g.addColorStop(0, `${color}aa`);
+        g.addColorStop(1, `${color}00`);
+        ctx.fillStyle = g;
+        ctx.fillRect(bx - 11, by - 11, 22, 22);
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        ctx.ellipse(bx, by, 2.8, 4, 0, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
     ctx.restore();
   }
 
   function myLook(overrides = {}) {
     const look = H.lookOf({ ...steps, ...overrides }, recipe);
     return look;
+  }
+
+  /** Moves the last, incomplete row of a trayLayout to the middle. */
+  function centreLastRow(spots, w) {
+    const y = spots.length ? spots[spots.length - 1].y : 0;
+    const row = spots.filter((s) => s.y === y);
+    const shift = row.length ? w / 2 - (row[0].x + row[row.length - 1].x) / 2 : 0;
+    return spots.map((s) => (s.y === y ? { ...s, x: s.x + shift } : s));
   }
 
   /** Grid positions for n cookies on a baking tray. */
@@ -2284,7 +2783,7 @@
     body.append(oven, action);
     let view = fitCanvas(canvas);
     const baseLook = myLook({ bake: undefined, icing: undefined, color: undefined, sprinkle: undefined });
-    const cakeMode = !!(recipe && recipe.kind && recipe.kind !== 'cookie');
+    const cakeMode = isBig(recipe);
     const msPerMinute = (recipe && recipe.bake && recipe.bake.msPerMinute) || H.CONFIG.bakeMsPerMinute;
 
     function doneness() {
@@ -2398,6 +2897,588 @@
     };
   }
 
+  // ------------------------------------------------------------------- frying
+  // A pot of hot oil: the thermostat keeps its temperature, the cold dough cools it down
+  // for a moment. The Berliner fry on one side, get turned and fry on the other one.
+  function buildFry(body) {
+    const want = (recipe && recipe.fry) || { temp: 170, minutes: 3, msPerMinute: 3000 };
+    let setpoint = 100;
+    let oil = 60;
+    let phase = 'idle'; // idle | first | second | done
+    const sides = [0, 0];
+    let heatSum = 0;
+    let heatTime = 0;
+    let phaseAt = 0;
+    let raf = 0;
+    let lastT = performance.now();
+    const raw = H.doughColor(steps.dough ? steps.dough.added : {});
+    const balls = myLook().balls;
+
+    const canvas = el('canvas', 'stove-canvas');
+    const controls = el('div', 'stove-controls fry-controls');
+    const down = el('button', 'knob', '−');
+    down.type = 'button';
+    const heatEl = el('strong', 'stove-heat');
+    const up = el('button', 'knob', '+');
+    up.type = 'button';
+    controls.append(down, heatEl, up);
+    const status = el('p', 'decorate-hint', '');
+    const action = el('button', 'btn oven-action', 'Berliner ins Fett 🫧');
+    action.type = 'button';
+    body.append(canvas, controls, status, action);
+    let view = fitCanvas(canvas);
+    let L = layout();
+
+    function layout() {
+      const { w, h } = view;
+      const boardH = h * 0.24;
+      const rx = Math.min(w * 0.44, (h - boardH) * 0.62);
+      const ry = Math.min((h - boardH) * 0.4, rx * 0.84);
+      const pot = { cx: w / 2, cy: boardH + (h - boardH) * 0.48, rx, ry };
+      const n = Math.max(1, cookieList.length);
+      const board = centreLastRow(trayLayout(n, w - 36, boardH - 26), w - 36).map((p) => ({ x: p.x + 18, y: p.y + 10, r: Math.min(p.r, 24) }));
+      const bw = rx * 1.55;
+      const bh = ry * 1.5;
+      const swim = centreLastRow(trayLayout(n, bw, bh), bw).map((p) => ({ x: pot.cx - bw / 2 + p.x, y: pot.cy - bh / 2 + p.y - p.r * 0.25, r: Math.min(p.r * 1.15, 40) }));
+      return { boardH, pot, board, swim };
+    }
+
+    const averageTemp = () => (heatTime > 0 ? heatSum / heatTime : oil);
+    const done = (minutes) => (minutes / want.minutes) * (averageTemp() / want.temp) ** 2;
+
+    function setStatus() {
+      let text;
+      if (phase === 'idle') {
+        text = Math.abs(oil - setpoint) > 4 ? `Das Fett wird ${oil < setpoint ? 'heiß' : 'kühler'} …` : 'Das Fett hat die eingestellte Temperatur.';
+      } else if (phase === 'done') text = 'Raus aus dem Fett – kurz abtropfen lassen ✓';
+      else {
+        const m = sides[phase === 'first' ? 0 : 1];
+        text = `⏱ ${phase === 'first' ? '1.' : '2.'} Seite: ${H.num(Math.floor(m * 10) / 10)} Minuten`;
+      }
+      if (status.textContent !== text) status.textContent = text;
+      heatEl.textContent = `Thermostat: ${setpoint} °C`;
+    }
+
+    function physics(dt) {
+      oil += (setpoint - oil) * Math.min(1, dt * 0.55);
+      if (phase !== 'first' && phase !== 'second') return;
+      sides[phase === 'first' ? 0 : 1] += (dt * 1000) / want.msPerMinute;
+      heatSum += oil * dt;
+      heatTime += dt;
+      if (Math.random() < dt * 4) sound('sizzle');
+    }
+
+    function drawPot(ctx, now) {
+      const P = L.pot;
+      const { w, h } = view;
+      // hob
+      const hob = ctx.createLinearGradient(0, L.boardH, 0, h);
+      hob.addColorStop(0, '#2b2f33');
+      hob.addColorStop(1, '#16191c');
+      ctx.fillStyle = hob;
+      ctx.fillRect(0, L.boardH, w, h - L.boardH);
+      const glow = Math.max(0, Math.min(1, (setpoint - 80) / 130));
+      ctx.strokeStyle = `rgba(255,90,30,${0.25 + 0.6 * glow})`;
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.ellipse(P.cx, P.cy + P.ry * 0.12, P.rx * 1.1, P.ry * 1.1, 0, 0, Math.PI * 2);
+      ctx.stroke();
+      // handles, rim, inside
+      ctx.fillStyle = '#1f1f1f';
+      rrect(ctx, P.cx - P.rx * 1.14, P.cy - 16, P.rx * 0.2, 32, 8);
+      ctx.fill();
+      rrect(ctx, P.cx + P.rx * 0.94, P.cy - 16, P.rx * 0.2, 32, 8);
+      ctx.fill();
+      const steel = ctx.createLinearGradient(P.cx - P.rx, P.cy - P.ry, P.cx + P.rx, P.cy + P.ry);
+      steel.addColorStop(0, '#f2f5f7');
+      steel.addColorStop(0.5, '#9aa5ad');
+      steel.addColorStop(1, '#dfe5e9');
+      ctx.fillStyle = steel;
+      ctx.beginPath();
+      ctx.ellipse(P.cx, P.cy, P.rx * 1.05, P.ry * 1.05, 0, 0, Math.PI * 2);
+      ctx.fill();
+      const fat = ctx.createRadialGradient(P.cx - P.rx * 0.3, P.cy - P.ry * 0.3, 0, P.cx, P.cy, P.rx);
+      fat.addColorStop(0, '#f7d774');
+      fat.addColorStop(0.7, '#dfa93a');
+      fat.addColorStop(1, '#a97522');
+      ctx.fillStyle = fat;
+      ctx.beginPath();
+      ctx.ellipse(P.cx, P.cy, P.rx * 0.97, P.ry * 0.96, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // shimmer on the hot oil
+      const t = now / 1000;
+      ctx.strokeStyle = 'rgba(255,250,215,0.45)';
+      ctx.lineWidth = 1.5;
+      for (let k = 0; k < 7; k++) {
+        const a = k * 2.4 + Math.sin(t * 0.4 + k) * 0.3;
+        const d = 0.3 + ((k * 37) % 10) / 17;
+        ctx.beginPath();
+        ctx.ellipse(P.cx + Math.cos(a) * P.rx * d, P.cy + Math.sin(a) * P.ry * d, 13, 4, a, 0, Math.PI * 1.2);
+        ctx.stroke();
+      }
+    }
+
+    function drawBubbles(ctx, p, i, now) {
+      const t = now / 1000;
+      ctx.strokeStyle = 'rgba(255,252,230,0.85)';
+      ctx.lineWidth = 1.1;
+      for (let k = 0; k < 13; k++) {
+        const ph = (t * (1.3 + (k % 4) * 0.35) + k * 0.41 + i * 0.17) % 1;
+        const a = k * 2.39996 + i;
+        ctx.globalAlpha = 1 - ph;
+        ctx.beginPath();
+        ctx.arc(p.x + Math.cos(a) * p.r * (1.04 + ph * 0.3), p.y + p.r * 0.3 + Math.sin(a) * p.r * (0.98 + ph * 0.28), 1 + ph * 3, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+      ctx.globalAlpha = 1;
+    }
+
+    function render(now) {
+      const { ctx, w, h } = view;
+      ctx.clearRect(0, 0, w, h);
+      drawPot(ctx, now);
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(0, 0, w, L.boardH);
+      ctx.clip();
+      drawWorktop(ctx, w, L.boardH);
+      if (phase === 'done') {
+        ctx.fillStyle = '#fbf7ee'; // kitchen paper soaks up the fat
+        rrect(ctx, 10, 6, w - 20, L.boardH - 14, 6);
+        ctx.fill();
+      }
+      ctx.restore();
+      const hot = phase === 'first' || phase === 'second';
+      const colors = [H.friedColor(raw, done(sides[0])), H.friedColor(raw, done(sides[1]))];
+      cookieList.forEach((shape, i) => {
+        const from = L.board[i];
+        const to = L.swim[i];
+        const e = Math.max(0, Math.min(1, (now - phaseAt - i * 70) / 420));
+        const ease = 1 - (1 - e) ** 3;
+        const inPot = phase === 'idle' ? 0 : phase === 'done' ? 1 - ease : phase === 'first' ? ease : 1;
+        const p = {
+          x: from.x + (to.x - from.x) * inPot,
+          y: from.y + (to.y - from.y) * inPot - Math.sin(inPot * Math.PI) * 24 + (hot && inPot === 1 ? Math.sin(now / 260 + i * 1.7) * 1.2 : 0),
+          r: from.r + (to.r - from.r) * inPot,
+        };
+        if (hot && inPot === 1) drawBubbles(ctx, p, i, now);
+        // The side in the oil browns; after turning it comes up.
+        const turned = phase === 'second' ? e > 0.5 : phase === 'done';
+        const look = {
+          kind: 'berliner', balls, dough: raw, doneness: phase === 'idle' ? 0 : 1, sprinkles: [], glaze: null,
+          color: turned ? colors[0] : H.friedColor(raw, 0),
+          under: turned ? colors[1] : colors[0],
+        };
+        ctx.save();
+        if (phase === 'second' && e < 1) {
+          ctx.translate(p.x, p.y);
+          ctx.scale(1, Math.max(0.08, Math.abs(Math.cos(e * Math.PI))));
+          ctx.translate(-p.x, -p.y);
+        }
+        drawBerliner(ctx, look, shape, p.x, p.y, p.r, i);
+        ctx.restore();
+      });
+      // steam, or smoke when the oil is far too hot
+      if (oil > 110) {
+        const t = now / 1000;
+        ctx.fillStyle = oil > 205 ? 'rgba(70,60,55,0.35)' : 'rgba(255,255,255,0.1)';
+        for (let k = 0; k < 6; k++) {
+          const ph = (t * 0.4 + k / 6) % 1;
+          ctx.beginPath();
+          ctx.arc(L.pot.cx + Math.sin(k * 2 + t) * L.pot.rx * 0.6, L.pot.cy - ph * 110, 10 + ph * 18, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      // oil thermometer
+      ctx.fillStyle = 'rgba(20,24,28,0.85)';
+      rrect(ctx, w - 92, L.boardH + 8, 84, 30, 8);
+      ctx.fill();
+      ctx.fillStyle = Math.abs(oil - setpoint) <= 4 ? '#b8ff9d' : '#ffcf7a';
+      ctx.font = '800 15px ui-monospace, "SF Mono", Menlo, monospace';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`🌡 ${Math.round(oil)}°`, w - 50, L.boardH + 24);
+    }
+
+    function frame(now) {
+      const dt = Math.min(0.25, (now - lastT) / 1000);
+      lastT = now;
+      physics(dt);
+      setStatus();
+      render(now);
+      raf = requestAnimationFrame(frame);
+    }
+
+    const setTemp = (delta) => {
+      setpoint = Math.max(60, Math.min(230, setpoint + delta));
+      sound('tick');
+    };
+    holdRepeat(down, (dt, held, first) => {
+      if (first || held > 0.45) setTemp(-5);
+    });
+    holdRepeat(up, (dt, held, first) => {
+      if (first || held > 0.45) setTemp(5);
+    });
+
+    action.addEventListener('click', () => {
+      phaseAt = performance.now();
+      if (phase === 'idle') {
+        if (cookieList.length === 0) {
+          toast('Du hast gar keine Kugeln geformt.');
+          return;
+        }
+        phase = 'first';
+        oil -= 8; // cold dough
+        action.textContent = 'Wenden 🔄';
+        sound('sizzle');
+      } else if (phase === 'first') {
+        phase = 'second';
+        action.textContent = 'Rausholen 🥄';
+        action.classList.add('hot');
+        sound('sizzle');
+      } else if (phase === 'second') {
+        phase = 'done';
+        action.textContent = `Fertig: ${H.num(Math.round(sides[0] * 10) / 10)} + ${H.num(Math.round(sides[1] * 10) / 10)} min ✓`;
+        action.classList.remove('hot');
+        action.disabled = true;
+        down.disabled = true;
+        up.disabled = true;
+        sound('ding');
+      }
+      vibrate(20);
+    });
+
+    raf = requestAnimationFrame(frame);
+    return {
+      collect: () => ({ temp: heatTime > 0 ? averageTemp() : 0, sides }),
+      check() {
+        if (phase === 'idle') return 'Die Berliner sind noch nicht im Fett!';
+        if (phase !== 'done') return 'Die Berliner schwimmen noch im Fett!';
+        return null;
+      },
+      cleanup: () => cancelAnimationFrame(raf),
+      resize() {
+        view = fitCanvas(canvas);
+        L = layout();
+      },
+    };
+  }
+
+  // ------------------------------------------------------------------ filling
+  // One Berliner, cut open, is filled with the piping syringe; the others get the same
+  // amount by themselves. Afterwards a cheeky baker can hide mustard in one of them.
+  function buildFill(body) {
+    const MAX = 60;
+    let grams = 0;
+    let phase = 'fill'; // fill | others | done
+    let pressing = false;
+    let pressAt = 0;
+    let filledOthers = 0;
+    let mustardOn = false;
+    const mustard = new Set(); // indexes of the small ones
+    let burst = false;
+    let timer = null;
+    let raf = 0;
+    let lastT = performance.now();
+    const others = cookieList.slice(1);
+    const base = myLook({ fill: undefined, icing: undefined, color: undefined, choc: undefined, sprinkle: undefined });
+    // There is nothing ready-made: only what was cooked can go in.
+    const filling = steps.cook && Object.keys(steps.cook.added).length ? steps.cook.fill : null;
+    const fillColor = !filling ? '#ffffff' : steps.cook.burnt > 1 ? H.mix(H.FILLINGS[filling].color, '#2a1208', 0.45) : H.FILLINGS[filling].color;
+
+    const canvas = el('canvas', 'decorate-canvas');
+    const hint = el('p', 'decorate-hint');
+    const controls = el('div', 'fill-controls');
+    const again = el('button', 'scale-btn ghost', '↺ Neuer');
+    again.type = 'button';
+    const press = el('button', 'scale-btn pour', 'Halten: füllen');
+    press.type = 'button';
+    const rest = el('button', 'scale-btn ok', '✓ Alle so füllen');
+    rest.type = 'button';
+    controls.append(again, press, rest);
+    const prank = el('button', 'scale-btn mustard-btn', '😈 Senf hineinschmuggeln');
+    prank.type = 'button';
+    body.append(canvas, hint, controls, prank);
+    prank.hidden = true;
+    let view = fitCanvas(canvas);
+    let L = layout();
+
+    function layout() {
+      const { w, h } = view;
+      const stripTop = h * 0.74;
+      const bw = Math.min(w * 0.6, h * 0.68);
+      const small = centreLastRow(trayLayout(Math.max(1, others.length), w - 40, h - stripTop - 20), w - 40).map((p) => ({ x: p.x + 20, y: p.y + stripTop + 6, r: Math.min(p.r, 30) }));
+      return { stripTop, big: { cx: w * 0.62, cy: stripTop * 0.53, rx: bw / 2, ry: Math.min(bw * 0.33, stripTop * 0.36) }, small };
+    }
+
+    function empty() {
+      grams = 0;
+      burst = false;
+    }
+
+    function update() {
+      press.disabled = !filling || phase !== 'fill' || burst;
+      again.disabled = grams === 0 || phase !== 'fill';
+      rest.disabled = grams < 1 || phase !== 'fill';
+      controls.hidden = phase === 'done';
+      prank.hidden = phase !== 'done' || others.length === 0;
+      prank.classList.toggle('on', mustardOn);
+      if (phase === 'fill') {
+        if (!filling) hint.textContent = 'Ohne gekochte Füllung bleiben die Berliner leer.';
+        else if (burst) hint.textContent = '💥 Geplatzt! Nimm lieber einen neuen.';
+        else hint.textContent = `${H.FILLINGS[filling].name} – gedrückt halten, loslassen hört auf.`;
+      } else if (phase === 'others') hint.textContent = 'Der Küchengehilfe füllt die anderen …';
+      else if (mustardOn) hint.textContent = '😈 Tippe unten einen Berliner an – der bekommt Senf.';
+      else hint.textContent = mustard.size ? `Alle gefüllt ✓ (psst: ${mustard.size}× Senf)` : 'Alle gefüllt ✓';
+    }
+
+    function start() {
+      if (phase !== 'fill' || burst) return;
+      if (!filling) {
+        toast('Du hast keine Füllung gekocht.');
+        return;
+      }
+      pressing = true;
+      pressAt = performance.now();
+      grams = Math.min(MAX, Math.floor(grams) + 1);
+      press.classList.add('holding');
+      update();
+    }
+
+    function stop() {
+      if (!pressing) return;
+      pressing = false;
+      grams = Math.round(grams);
+      press.classList.remove('holding');
+      update();
+    }
+
+    function tick(dt, now) {
+      if (!pressing) return;
+      const held = (now - pressAt) / 1000;
+      if (held < 0.18) return; // a tap is one gram
+      grams = Math.min(MAX, grams + dt * (3 + 9 * Math.min(1, held / 1.6)));
+      if (Math.random() < dt * 9) sound('tick');
+      if (grams > H.BURST_GRAMS) {
+        burst = true;
+        stop();
+        sound('bang');
+        vibrate([40, 30, 80]);
+      }
+    }
+
+    function fillOthers() {
+      if (phase !== 'fill' || grams < 1) return;
+      phase = 'others';
+      const step = () => {
+        if (filledOthers >= others.length) {
+          phase = 'done';
+          sound('ding');
+          update();
+          return;
+        }
+        filledOthers++;
+        sound('plop');
+        timer = setTimeout(step, 170);
+      };
+      timer = setTimeout(step, 250);
+      update();
+    }
+
+    /** The big Berliner from the side, cut open. */
+    function drawCut(ctx, now) {
+      const { cx, cy, rx, ry } = L.big;
+      const color = fillColor;
+      const swell = 1 + Math.min(0.09, grams / 500);
+      const outline = (k) => {
+        ctx.beginPath();
+        ctx.moveTo(cx - rx * k * 0.94, cy);
+        ctx.bezierCurveTo(cx - rx * k, cy - ry * k * 1.25, cx + rx * k, cy - ry * k * 1.25, cx + rx * k * 0.94, cy);
+        ctx.bezierCurveTo(cx + rx * k, cy + ry * k * 1.18, cx - rx * k, cy + ry * k * 1.18, cx - rx * k * 0.94, cy);
+        ctx.closePath();
+      };
+      ctx.save();
+      ctx.fillStyle = 'rgba(0,0,0,0.22)';
+      ctx.beginPath();
+      ctx.ellipse(cx, cy + ry * 0.98, rx * 0.8, ry * 0.14, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // crust: browned top and bottom, the pale ring in between
+      const crust = ctx.createLinearGradient(0, cy - ry, 0, cy + ry);
+      const pale = H.mix(base.dough, '#fff1d0', 0.55);
+      crust.addColorStop(0, base.color);
+      crust.addColorStop(0.42, base.color);
+      crust.addColorStop(0.47, pale);
+      crust.addColorStop(0.6, pale);
+      crust.addColorStop(0.65, base.under);
+      crust.addColorStop(1, H.mix(base.under, '#3a1c08', 0.2));
+      ctx.fillStyle = crust;
+      outline(swell);
+      ctx.fill();
+      // crumb
+      ctx.fillStyle = H.mix(base.dough, '#fff6df', 0.6);
+      outline(swell * 0.9);
+      ctx.fill();
+      ctx.save();
+      outline(swell * 0.9);
+      ctx.clip();
+      const rng = seeded(11);
+      ctx.fillStyle = H.mix(base.dough, '#c99b5a', 0.35);
+      for (let i = 0; i < 70; i++) {
+        ctx.beginPath();
+        ctx.ellipse(cx + (rng() * 2 - 1) * rx * 0.9, cy + (rng() * 2 - 1) * ry * 0.9, 1 + rng() * 3, 0.8 + rng() * 1.6, rng() * 3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      if (grams > 0) {
+        const f = Math.sqrt(Math.min(1.15, grams / H.BURST_GRAMS));
+        const wob = pressing ? Math.sin(now / 70) * 0.02 : 0;
+        ctx.fillStyle = color;
+        ctx.beginPath();
+        for (let a = 0; a <= Math.PI * 2 + 0.01; a += 0.2) {
+          const k = f * (1 + 0.06 * Math.sin(a * 5 + 1) + wob);
+          ctx.lineTo(cx + Math.cos(a) * rx * 0.74 * k, cy + ry * 0.05 + Math.sin(a) * ry * 0.66 * k);
+        }
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255,255,255,0.3)';
+        ctx.beginPath();
+        ctx.ellipse(cx - rx * 0.2 * f, cy - ry * 0.25 * f, rx * 0.16 * f, ry * 0.08 * f, -0.3, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+      if (burst) {
+        ctx.fillStyle = color;
+        for (const [dx, dy, r] of [[0.95, -0.1, 0.17], [1.12, 0.1, 0.1], [1.05, 0.42, 0.13], [1.22, 0.62, 0.07], [0.35, -0.98, 0.12], [0.55, -1.2, 0.07]]) {
+          ctx.beginPath();
+          ctx.arc(cx + rx * dx, cy + ry * dy, rx * r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      // piping syringe from the left, its plunger follows the grams
+      const tipX = cx - rx * 0.5;
+      const sx = cx - rx * 1.02 - 10;
+      const len = Math.max(40, sx - 26);
+      const half = Math.min(17, ry * 0.36);
+      ctx.fillStyle = '#c9ced3';
+      ctx.beginPath();
+      ctx.moveTo(sx, cy - half * 0.7);
+      ctx.lineTo(tipX, cy - 2.5);
+      ctx.lineTo(tipX, cy + 2.5);
+      ctx.lineTo(sx, cy + half * 0.7);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(235,242,246,0.9)';
+      rrect(ctx, sx - len, cy - half, len, half * 2, 5);
+      ctx.fill();
+      const plunger = sx - len + (len - 10) * Math.min(1, grams / MAX);
+      if (filling) {
+        ctx.fillStyle = color;
+        rrect(ctx, plunger + 4, cy - half + 3, Math.max(4, sx - plunger - 7), half * 2 - 6, 3);
+        ctx.fill();
+      }
+      ctx.fillStyle = '#8b959d';
+      ctx.fillRect(plunger, cy - half + 2, 5, half * 2 - 4);
+      ctx.fillRect(sx - len - 24, cy - 3, plunger - (sx - len - 24), 6);
+      rrect(ctx, sx - len - 28, cy - half * 0.9, 6, half * 1.8, 3);
+      ctx.fill();
+      ctx.restore();
+      // the grams, big enough to stop in time
+      ctx.fillStyle = 'rgba(28,42,31,0.95)';
+      rrect(ctx, view.w - 84, 10, 74, 32, 8);
+      ctx.fill();
+      ctx.fillStyle = burst ? '#ff8f7a' : '#b8ff9d';
+      ctx.font = '800 19px ui-monospace, "SF Mono", Menlo, monospace';
+      ctx.textAlign = 'right';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`${Math.floor(grams)} g`, view.w - 20, 27);
+    }
+
+    function render(now) {
+      const { ctx, w, h } = view;
+      ctx.clearRect(0, 0, w, h);
+      drawWorktop(ctx, w, h);
+      drawCut(ctx, now);
+      if (others.length) drawTray(ctx, 4, L.stripTop - 6, w - 8, h - L.stripTop + 2);
+      others.forEach((shape, i) => {
+        const p = L.small[i];
+        const full = i < filledOthers;
+        const color = mustard.has(i) ? H.MUSTARD : filling ? fillColor : null;
+        const pop = mustardOn && !mustard.has(i) ? 1 + 0.03 * Math.sin(now / 160 + i) : 1;
+        drawBerliner(ctx, { ...base, fill: full && color ? { color, burst: burst && !mustard.has(i) } : null, sprinkles: [], glaze: null }, shape, p.x, p.y - p.r * 0.2, p.r * pop, i + 1);
+        if (mustard.has(i)) {
+          ctx.font = `${Math.round(p.r * 0.8)}px ${FONT}`;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText('😈', p.x, p.y - p.r * 0.2);
+        }
+      });
+    }
+
+    function frame(now) {
+      const dt = Math.min(0.05, (now - lastT) / 1000);
+      lastT = now;
+      tick(dt, now);
+      render(now);
+      raf = requestAnimationFrame(frame);
+    }
+
+    press.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      try { press.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+      start();
+    });
+    for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) press.addEventListener(type, stop);
+    press.addEventListener('contextmenu', (e) => e.preventDefault());
+    canvas.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      const p = canvasPoint(canvas, e);
+      if (phase === 'done') {
+        const i = others.findIndex((_, k) => Math.hypot(L.small[k].x - p.x, L.small[k].y - p.y) < L.small[k].r * 1.15);
+        if (i < 0 || (!mustardOn && !mustard.has(i))) return;
+        if (mustard.has(i)) mustard.delete(i);
+        else mustard.add(i);
+        sound('plop');
+        vibrate(15);
+        update();
+        return;
+      }
+      if (p.y < L.stripTop) {
+        try { canvas.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+        start();
+      }
+    });
+    canvas.addEventListener('pointerup', stop);
+    canvas.addEventListener('pointercancel', stop);
+    again.addEventListener('click', () => {
+      empty();
+      sound('tick');
+      update();
+    });
+    rest.addEventListener('click', fillOthers);
+    prank.addEventListener('click', () => {
+      mustardOn = !mustardOn;
+      sound('tick');
+      update();
+    });
+
+    update();
+    raf = requestAnimationFrame(frame);
+    return {
+      collect: () => ({ fill: grams > 0 ? filling : null, grams: Math.round(grams), mustard: mustard.size }),
+      check() {
+        if (grams < 1) return filling ? 'Der Berliner ist noch leer.' : 'Ohne gekochte Füllung bleiben die Berliner leer.';
+        if (phase === 'fill' && others.length) return 'Die anderen sind noch nicht gefüllt.';
+        if (recipe && recipe.fill && recipe.fill.mustard && mustard.size === 0) return 'Da fehlt noch der Senf-Berliner.';
+        return null;
+      },
+      cleanup() {
+        cancelAnimationFrame(raf);
+        clearTimeout(timer);
+      },
+      resize() {
+        view = fitCanvas(canvas);
+        L = layout();
+      },
+    };
+  }
+
   // ------------------------------------------------------------------ colours
   function buildColor(body) {
     const drops = {};
@@ -2465,7 +3546,7 @@
 
   // ------------------------------------------------------- stove (jam, chocolate)
   function drawFruit(ctx, id, x, y, r) {
-    const color = H.FRUITS[id] ? H.FRUITS[id].color : '#c0392b';
+    const color = (H.FRUITS[id] || H.COOK_ITEMS[id] || { color: '#c0392b' }).color;
     const ball = (bx, by, br, c) => {
       const g = ctx.createRadialGradient(bx - br * 0.35, by - br * 0.35, br * 0.1, bx, by, br);
       g.addColorStop(0, H.mix(c, '#ffffff', 0.45));
@@ -2542,6 +3623,18 @@
     ctx.restore();
   }
 
+  /** An ingredient for a filling on the shelf above the stove. */
+  function drawPotItem(ctx, id, w, h) {
+    const item = H.COOK_ITEMS[id];
+    if (item.fruit) drawCrate(ctx, id, w, h);
+    else if (id === 'gelierzucker') cardBox(ctx, w, h, { body: '#ffffff', band: '#d63a3a', text: ['Gelier', 'zucker'], small: '2:1', width: 0.72, height: 0.86 });
+    else if (id === 'sahne') drawCreamCarton(ctx, w, h, '50 ml');
+    else if (id === 'punsch') glassJar(ctx, w, h, { width: 0.6, height: 0.9, lid: '#d9a441', content: item.color, fill: 0.9, text: 'Punsch' });
+    else if (H.CHOCOLATES[id]) drawChocBar(ctx, id, w, h);
+    else if (item.short) drawNutBowl(ctx, id, w, h, item);
+    else drawPackage(ctx, id, w, h);
+  }
+
   function drawCrate(ctx, id, w, h) {
     // a little wooden crate with fruit piled on top, origin = centre of the slot
     const B = h / 2;
@@ -2559,14 +3652,14 @@
     ctx.fill();
     ctx.save();
     ctx.translate(0, 0);
-    tag(ctx, H.FRUITS[id].name, B - ch * 0.41, cw * 0.78, '#5a2a10', 8, 800);
+    tag(ctx, (H.FRUITS[id] || H.COOK_ITEMS[id]).name, B - ch * 0.41, cw * 0.78, '#5a2a10', 8, 800);
     ctx.restore();
   }
 
-  function drawNutBowl(ctx, id, w, h) {
+  function drawNutBowl(ctx, id, w, h, item = H.CRUNCH_ITEMS[id]) {
     const B = h / 2;
     const bw = w * 0.86;
-    const color = H.CRUNCH_ITEMS[id].color;
+    const color = item.color;
     ctx.fillStyle = color;
     for (let i = 0; i < 26; i++) {
       const a = i * 2.39996;
@@ -2583,7 +3676,7 @@
     ctx.fill();
     ctx.fillStyle = '#7fa7d6';
     ctx.fillRect(-bw / 2 + 4, B - h * 0.22, bw - 8, 2);
-    tag(ctx, H.CRUNCH_ITEMS[id].name.replace('gehackte ', ''), B - h * 0.12, bw * 0.9, '#5a3d0c', 8, 800);
+    tag(ctx, item.short || item.name.replace('gehackte ', ''), B - h * 0.12, bw * 0.9, '#5a3d0c', 8, 800);
   }
 
   function drawChocBar(ctx, id, w, h) {
@@ -2614,11 +3707,13 @@
   }
 
   function buildStove(body, mode) {
-    const isJam = mode === 'jam';
+    const isCook = mode === 'cook'; // the filling of the Berliner: simmers like marmalade
+    const isJam = mode === 'jam' || isCook;
     const isCrunch = mode === 'crunch';
-    const catalogue = isJam ? H.JAM_ITEMS : isCrunch ? H.CRUNCH_ITEMS : H.CHOCOLATES;
-    const items = isJam ? [...Object.keys(H.FRUITS), 'gelierzucker'] : Object.keys(catalogue);
-    const portion = (id) => (isJam ? 50 : isCrunch ? H.CRUNCH_ITEMS[id].portion : 25);
+    const catalogue = isCook ? H.COOK_ITEMS : isJam ? H.JAM_ITEMS : isCrunch ? H.CRUNCH_ITEMS : H.CHOCOLATES;
+    let filling = null; // cook only: what it is going to be
+    let items = isCook ? [] : isJam ? [...Object.keys(H.FRUITS), 'gelierzucker'] : Object.keys(catalogue);
+    const portion = (id) => (isCook ? H.COOK_ITEMS[id].portion : isJam ? 50 : isCrunch ? H.CRUNCH_ITEMS[id].portion : 25);
     let caramel = 0;       // crunch: 0 raw, 1 golden, 1.5 dark
     const added = {};
     const order = [];      // added portions, newest last (for undo)
@@ -2650,14 +3745,62 @@
     controls.append(down, heatEl, up, undo);
     const status = el('p', 'decorate-hint', '');
     const chips = el('div', 'bowl-chips');
+    const palette = isCook ? buildFillingPalette() : null;
+    const change = el('button', 'scale-btn ghost change-filling', '↺ Andere Füllung');
+    change.type = 'button';
+    change.hidden = true;
+    if (palette) {
+      body.append(palette);
+      change.addEventListener('click', () => {
+        // rinse the pot and start over
+        for (const id of Object.keys(added)) delete added[id];
+        order.length = 0;
+        flying.length = 0;
+        heat = 0;
+        temp = 20;
+        boilMinutes = 0;
+        burnt = 0;
+        filling = null;
+        items = [];
+        sound('tick');
+        update();
+      });
+    }
     body.append(canvas, controls, status, chips);
+    if (palette) body.append(change);
     let view = fitCanvas(canvas);
     let L = layout();
+
+    /** Marmalade or something else: the bakers choose what goes into the Berliner. */
+    function buildFillingPalette() {
+      const wrap = el('div', 'filling-choice');
+      for (const [title, jam] of [['🍓 Marmelade & Gelee', true], ['🍮 Creme & Pudding', false]]) {
+        const group = el('div', 'coat-palette fill-palette');
+        for (const [id, f] of Object.entries(H.FILLINGS)) {
+          if (!!f.jam !== jam) continue;
+          const b = el('button', 'coat-btn');
+          b.type = 'button';
+          b.title = f.name;
+          const swatch = el('span', 'coat-swatch');
+          swatch.style.background = f.color;
+          b.append(swatch, el('span', 'coat-name', f.label));
+          b.addEventListener('click', () => {
+            filling = id;
+            items = Object.keys(f.pot);
+            sound('tick');
+            update();
+          });
+          group.append(b);
+        }
+        wrap.append(el('p', 'filling-title', title), group);
+      }
+      return wrap;
+    }
 
     function layout() {
       const { w, h } = view;
       const shelfH = Math.min(h * 0.25, 120);
-      const slot = (w - 12) / items.length;
+      const slot = (w - 12) / Math.max(1, items.length);
       const itemW = Math.min(slot * 0.92, shelfH * 0.95);
       const hobY = h * 0.6;
       const potW = Math.min(w * 0.5, 210);
@@ -2680,10 +3823,19 @@
 
     function update() {
       heatEl.textContent = heat === 0 ? 'Herd: aus' : `Herd: Stufe ${heat}`;
+      if (isCook) {
+        // The choice makes room for the pot once it is made (and the shelf gets its items).
+        palette.hidden = !!filling;
+        for (const e of [canvas, controls, chips, change]) e.hidden = !filling;
+        if (filling) {
+          view = fitCanvas(canvas);
+          L = layout();
+        }
+      }
       down.disabled = heat === 0;
       up.disabled = heat === 9;
       undo.disabled = order.length === 0 || temp > 50 || caramel > 0.05;
-      chips.replaceChildren(...Object.entries(added).map(([id, g]) => el('span', 'chip', `${g} g ${catalogue[id].name}`)));
+      chips.replaceChildren(...Object.entries(added).map(([id, g]) => el('span', 'chip', isCook ? H.cookAmount(id, g) : `${g} g ${catalogue[id].name}`)));
       if (order.length === 0) chips.append(el('span', 'chip empty', isJam ? 'Topf ist leer' : isCrunch ? 'Pfanne ist leer' : 'Schüssel ist leer'));
     }
 
@@ -2697,8 +3849,9 @@
         else if (caramel <= 1.25) text = '✨ Goldbraun – jetzt mit „Fertig“ vom Herd nehmen!';
         else text = '♨️ Zu dunkel!';
       } else if (isJam) {
-        if (total() === 0) text = 'Früchte und Gelierzucker aus den Kisten in den Topf tippen.';
-        else if (temp < 99.5) text = heat < 6 && temp > 40 ? 'Mehr Hitze – die Marmelade muss sprudelnd kochen.' : 'Herd aufdrehen und aufkochen lassen …';
+        if (isCook && !filling) text = 'Was soll in die Berliner hinein?';
+        else if (total() === 0) text = isCook ? `${H.FILLINGS[filling].name}: Zutaten in den Topf tippen.` : 'Früchte und Gelierzucker aus den Kisten in den Topf tippen.';
+        else if (temp < 99.5) text = heat < 6 && temp > 40 ? `Mehr Hitze – ${isCook ? 'es' : 'die Marmelade'} muss sprudelnd kochen.` : 'Herd aufdrehen und aufkochen lassen …';
         else if (now - lastStir > 2500) text = '🔥 Rühren! Sonst brennt es an!';
         else text = `Sprudelt seit ${H.num(Math.floor(boilMinutes * 10) / 10)} Minuten – weiter rühren.`;
       } else if (total() === 0) text = 'Schokolade antippen, um Stücke in die Schüssel zu brechen.';
@@ -2718,9 +3871,10 @@
       const { w } = view;
       const i = items.indexOf(id);
       const from = { x: 6 + L.slot * (i + 0.5), y: L.shelfH * 0.6 };
+      const powder = id === 'gelierzucker' || (isCook && ['zucker', 'zimt', 'staerke', 'vanille', 'haselnuss', 'pistazie'].includes(id));
       const to = { x: L.pot.cx + (Math.random() - 0.5) * L.pot.w * 0.4, y: isCrunch ? L.pot.bottom - L.pot.h * 0.4 : L.pot.top + L.pot.ry * 0.3 };
-      for (let k = 0; k < (id === 'gelierzucker' || isCrunch ? 8 : 3); k++) {
-        flying.push({ id, x0: from.x + (Math.random() - 0.5) * 10, y0: from.y, x1: to.x + (Math.random() - 0.5) * 16, y1: to.y, t: -k * 0.05, r: id === 'gelierzucker' ? 1.5 : Math.min(w * 0.03, 9) });
+      for (let k = 0; k < (powder || isCrunch ? 8 : 3); k++) {
+        flying.push({ id, x0: from.x + (Math.random() - 0.5) * 10, y0: from.y, x1: to.x + (Math.random() - 0.5) * 16, y1: to.y, t: -k * 0.05, powder, r: powder ? 1.5 : Math.min(w * 0.03, 9) });
       }
       sound('plop');
       vibrate(10);
@@ -2729,6 +3883,12 @@
 
     function contentsColor() {
       if (isCrunch) return H.bakedColor('#efd9b0', caramel);
+      if (isCook) {
+        // starts as pale as its ingredients and gets its colour while cooking
+        const color = H.FILLINGS[filling].color;
+        const c = H.mix(H.mix('#f7f1e2', color, 0.35), color, Math.min(1, Math.max(0, (temp - 40) / 60) * 0.4 + boilMinutes * 0.6));
+        return burnt > 0.5 ? H.mix(c, '#2a1208', Math.min(0.6, burnt / 8)) : c;
+      }
       if (isJam) {
         let r = 0, g = 0, b = 0, n = 0;
         for (const [id, grams] of Object.entries(added)) {
@@ -2823,7 +3983,8 @@
       items.forEach((id, i) => {
         ctx.save();
         ctx.translate(6 + L.slot * (i + 0.5), (L.shelfH - 8) / 2 + 4);
-        if (H.FRUITS[id]) drawCrate(ctx, id, L.itemW, L.itemH);
+        if (isCook) drawPotItem(ctx, id, L.itemW, L.itemH);
+        else if (H.FRUITS[id]) drawCrate(ctx, id, L.itemW, L.itemH);
         else if (isCrunch && (id === 'zucker' || id === 'butter')) drawPackage(ctx, id, L.itemW, L.itemH);
         else if (isCrunch) drawNutBowl(ctx, id, L.itemW, L.itemH);
         else if (id === 'gelierzucker') cardBox(ctx, L.itemW, L.itemH, { body: '#ffffff', band: '#d63a3a', text: ['Gelier', 'zucker'], small: '2:1', width: 0.72, height: 0.86 });
@@ -2917,11 +4078,21 @@
           const cooked = Math.min(1, boilMinutes / 4);
           let i = 0;
           for (const id of order) {
-            if (!H.FRUITS[id]) continue;
+            const solid = isCook && ['butter', 'vollmilch', 'weiss', 'haselnuss', 'pistazie'].includes(id);
+            if (!solid && !(isCook ? H.COOK_ITEMS[id].fruit : H.FRUITS[id])) continue;
             const a = i * 2.1 + stirAngle * 0.6;
             const d = 0.25 + ((i * 37) % 10) / 16;
-            ctx.globalAlpha = 1 - cooked * 0.8;
-            drawFruit(ctx, id, surface.cx + Math.cos(a) * surface.rx * d * 0.8, surface.cy + Math.sin(a) * surface.ry * d * 0.8, surface.ry * 0.4);
+            const px = surface.cx + Math.cos(a) * surface.rx * d * 0.8;
+            const py = surface.cy + Math.sin(a) * surface.ry * d * 0.8;
+            if (solid) {
+              // butter and chocolate melt before it boils
+              ctx.globalAlpha = Math.max(0, 1 - (temp - 25) / 60);
+              ctx.fillStyle = H.COOK_ITEMS[id].color;
+              ctx.fillRect(px - 7, py - 4, 14, 8);
+            } else {
+              ctx.globalAlpha = 1 - cooked * 0.8;
+              drawFruit(ctx, id, px, py, surface.ry * 0.4);
+            }
             i++;
           }
           ctx.globalAlpha = 1;
@@ -3006,10 +4177,10 @@
         const e = Math.min(1, f.t);
         const x = f.x0 + (f.x1 - f.x0) * e;
         const y = f.y0 + (f.y1 - f.y0) * e - Math.sin(e * Math.PI) * 30;
-        if (H.FRUITS[f.id]) drawFruit(ctx, f.id, x, y, f.r);
+        if (isCook ? H.COOK_ITEMS[f.id].fruit : H.FRUITS[f.id]) drawFruit(ctx, f.id, x, y, f.r);
         else {
-          ctx.fillStyle = f.id === 'gelierzucker' ? '#ffffff' : H.CHOCOLATES[f.id].color;
-          if (f.id === 'gelierzucker') {
+          ctx.fillStyle = isCook ? H.COOK_ITEMS[f.id].color : f.id === 'gelierzucker' ? '#ffffff' : H.CHOCOLATES[f.id].color;
+          if (f.powder || (isCook && ['ml', 'Stk'].includes(H.COOK_ITEMS[f.id].unit))) {
             ctx.beginPath();
             ctx.arc(x, y, f.r, 0, Math.PI * 2);
             ctx.fill();
@@ -3106,13 +4277,18 @@
     function frame(now) {
       const dt = Math.min(0.05, (now - lastT) / 1000);
       lastT = now;
+      if (isCook && !filling) { // still choosing
+        setStatus(now);
+        raf = requestAnimationFrame(frame);
+        return;
+      }
       physics(dt, now);
       for (let i = flying.length - 1; i >= 0; i--) {
         flying[i].t += dt / 0.45;
         if (flying[i].t >= 1) flying.splice(i, 1);
       }
       setStatus(now);
-      if (Math.random() < 0.1) update();
+      undo.disabled = order.length === 0 || temp > 50 || caramel > 0.05;
       render(now);
       raf = requestAnimationFrame(frame);
     }
@@ -3172,11 +4348,12 @@
     update();
     raf = requestAnimationFrame(frame);
     return {
-      collect: () => (isCrunch ? { added, caramel, burnt } : isJam ? { added, boilMinutes, burnt } : { added, melt, maxTemp, overheat }),
+      collect: () => (isCrunch ? { added, caramel, burnt } : isCook ? { fill: total() > 0 ? filling : null, added, boilMinutes, burnt } : isJam ? { added, boilMinutes, burnt } : { added, melt, maxTemp, overheat }),
       check() {
+        if (isCook && !filling) return 'Du hast noch keine Füllung ausgesucht.';
         if (total() === 0) return isJam ? 'Der Topf ist noch leer.' : isCrunch ? 'Die Pfanne ist noch leer.' : 'Die Schüssel ist noch leer.';
         if (isCrunch && caramel < 0.3) return 'Der Crunch ist noch gar nicht geröstet.';
-        if (isJam && boilMinutes <= 0) return 'Die Marmelade hat noch gar nicht gekocht.';
+        if (isJam && boilMinutes <= 0) return `${isCook ? 'Die Füllung' : 'Die Marmelade'} hat noch gar nicht gekocht.`;
         if (!isJam && melt < 0.99) return 'Die Schokolade ist noch nicht ganz geschmolzen.';
         return null;
       },
@@ -3543,7 +4720,7 @@
   }
 
   // -------------------------------------------------------------- cream
-  function drawCreamCarton(ctx, w, h) {
+  function drawCreamCarton(ctx, w, h, size = '100 ml') {
     const B = h / 2;
     const bw = w * 0.56;
     const top = B - h * 0.72;
@@ -3558,7 +4735,7 @@
     ctx.fillStyle = '#e0517f';
     ctx.fillRect(-bw / 2, top + (B - top) * 0.55, bw, (B - top) * 0.45);
     tag(ctx, 'Sahne', top + (B - top) * 0.3, bw * 0.86, '#e0517f', 10, 900);
-    tag(ctx, '100 ml', top + (B - top) * 0.78, bw * 0.86, '#ffffff', 8, 800);
+    tag(ctx, size, top + (B - top) * 0.78, bw * 0.86, '#ffffff', 8, 800);
     shade(ctx, -bw / 2, top, bw, B - top);
   }
 
@@ -4650,9 +5827,11 @@
     const meterBar = el('span');
     const meterText = el('small', '', 'Glasur: 0 %');
     meter.append(meterBar, meterText);
-    const jarsEl = el('div', 'sprinkle-jars');
+    const jarsEl = el('div', `sprinkle-jars${isBerliner(recipe) ? ' many' : ''}`);
     const buttons = new Map();
+    const piece = isBerliner(recipe) ? 'den großen Berliner' : 'das große Plätzchen';
     for (const [id, s] of Object.entries(H.SPRINKLES)) {
+      if (s.berliner && !isBerliner(recipe)) continue; // those jars belong to the Berliner
       const b = el('button', 'sprinkle-jar');
       b.type = 'button';
       const icon = el('canvas', 'sprinkle-icon');
@@ -4690,10 +5869,11 @@
 
     function layout() {
       const { w, h } = view;
-      const R = Math.min(w * 0.3, h * 0.3);
+      const tall = isBerliner(recipe); // needs room for its body below the top
+      const R = tall ? Math.min(w * 0.27, h * 0.25) : Math.min(w * 0.3, h * 0.3);
       const stripTop = h * 0.76;
       const small = trayLayout(Math.max(1, others.length), w - 20, h - stripTop - 6).map((s) => ({ ...s, x: s.x + 10, y: s.y + stripTop }));
-      return { cx: w / 2, cy: h * 0.4, R, stripTop, small };
+      return { cx: w / 2, cy: h * (tall ? 0.34 : 0.4), R, stripTop, small };
     }
     let L = layout();
 
@@ -4710,10 +5890,10 @@
       for (const [id, b] of buttons) b.classList.toggle('used', chosen.includes(id) || sideChosen.includes(id));
       meterBar.style.width = `${Math.round(covered * 100)}%`;
       meterText.textContent = `Glasur: ${Math.round(covered * 100)} %`;
-      if (phase === 'glaze') hint.textContent = `🖌️ Streich ${spreadWord} auf das große Plätzchen.`;
+      if (phase === 'glaze') hint.textContent = `🖌️ Streich ${spreadWord} auf ${piece}.`;
       else if (phase === 'others') hint.textContent = 'Der Küchengehilfe glasiert die anderen …';
-      else if (!selected) hint.textContent = 'Streudose wählen und dann über dem Plätzchen hin- und herfahren.';
-      else hint.textContent = `✨ Fahr mit der Streudose über ${isCake ? (view3 === 'side' ? 'den Rand' : 'den Kuchen') : 'das Plätzchen'}: ${H.SPRINKLES[selected].name}.`;
+      else if (!selected) hint.textContent = `Streudose wählen und dann über ${isBerliner(recipe) ? 'dem Berliner' : 'dem Plätzchen'} hin- und herfahren.`;
+      else hint.textContent = `✨ Fahr mit der Streudose über ${isCake ? (view3 === 'side' ? 'den Rand' : 'den Kuchen') : isBerliner(recipe) ? 'den Berliner' : 'das Plätzchen'}: ${H.SPRINKLES[selected].name}.`;
       if (phase === 'glaze' && isCake) hint.textContent = `🖌️ Streich ${spreadWord} auf den Kuchen.`;
     }
 
@@ -4866,7 +6046,7 @@
         return;
       }
       if (phase === 'glaze') {
-        drawCookie(ctx, { ...base, glaze: null, sprinkles: [] }, bigShape, L.cx, L.cy, L.R, 0);
+        drawCookie(ctx, { ...base, balls: null, glaze: null, sprinkles: [] }, bigShape, L.cx, L.cy, L.R, 0);
         ctx.save();
         ctx.translate(L.cx, L.cy);
         ctx.scale(L.R, L.R);
@@ -4880,7 +6060,7 @@
         ctx.stroke(bigPath);
         ctx.restore();
       } else {
-        drawCookie(ctx, { ...base, glaze, sprinkles: [] }, bigShape, L.cx, L.cy, L.R, 0);
+        drawCookie(ctx, { ...base, balls: null, glaze, sprinkles: [] }, bigShape, L.cx, L.cy, L.R, 0);
       }
       for (const s of bigSprinkles) drawSprinkle(ctx, s.kind, L.cx + s.x * L.R, L.cy + s.y * L.R, L.R * 0.15, s.a, s.c);
       // the other cookies on the strip below
@@ -5047,7 +6227,7 @@
     const look = myLook();
     const anims = new Map(); // index -> start time
 
-    const big = !!(recipe && recipe.kind && recipe.kind !== 'cookie');
+    const big = isBig(recipe);
     if (big) all.hidden = true;
 
     function layout() {
@@ -5115,7 +6295,7 @@
     return {
       nextLabel: big ? 'Abgeben 🍽️' : 'Teller abgeben 🍽️',
       collect: () => ({}),
-      check: () => (onPlate.size < cookieList.length ? (big ? 'Das steht noch auf dem Gitter.' : 'Es liegen noch Plätzchen auf dem Blech.') : null),
+      check: () => (onPlate.size < cookieList.length ? (big ? 'Das steht noch auf dem Gitter.' : `Es liegen noch ${isBerliner(recipe) ? 'Berliner' : 'Plätzchen'} auf dem Blech.`) : null),
       cleanup: () => cancelAnimationFrame(raf),
       resize() {
         view = fitCanvas(canvas);
@@ -5183,6 +6363,7 @@
       }
       if (firstShow) showGift(msg.prize, winner, false);
     }
+    if (firstShow && state && state.season === 'silvester' && mine && mine.finished) startFireworks(mine.total);
     if (firstShow && !msg.prize && mine && winner && winner.id !== me.id) sound('aww');
     renderUtensils();
 
@@ -5356,9 +6537,29 @@
     osc.stop(t + dur + 0.02);
   }
 
+  /** A short burst of filtered noise. */
+  function noise({ at = 0, dur = 0.6, gain = 0.2, from = 1800, to = 120 } = {}) {
+    const t = audio.currentTime + at;
+    const buffer = audio.createBuffer(1, Math.ceil(audio.sampleRate * dur), audio.sampleRate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / data.length) ** 2;
+    const src = audio.createBufferSource();
+    src.buffer = buffer;
+    const filter = audio.createBiquadFilter();
+    filter.type = 'lowpass';
+    filter.frequency.setValueAtTime(from, t);
+    filter.frequency.exponentialRampToValueAtTime(to, t + dur);
+    const amp = audio.createGain();
+    amp.gain.value = gain;
+    src.connect(filter).connect(amp).connect(audio.destination);
+    src.start(t);
+  }
+
   function sound(kind) {
     if (!audio || audio.state !== 'running') return;
     switch (kind) {
+      case 'bang': noise({ gain: 0.16 + Math.random() * 0.1 }); break;
+      case 'sizzle': noise({ dur: 0.9, gain: 0.07, from: 7000, to: 2500 }); break;
       case 'tick': tone(1800, { dur: 0.03, type: 'square', gain: 0.03 }); break;
       case 'plop': tone(420, { dur: 0.12, to: 160, gain: 0.2 }); break;
       case 'drop': tone(900, { dur: 0.18, to: 300, gain: 0.15 }); break;
@@ -5378,10 +6579,22 @@
   $('start').addEventListener('click', () => send({ type: 'start' }));
   $('mode-recipe').addEventListener('click', () => send({ type: 'mode', mode: 'recipe' }));
   $('mode-free').addEventListener('click', () => send({ type: 'mode', mode: 'free' }));
+  let jamBefore = false;
   for (const b of document.querySelectorAll('#free-options [data-kind]')) {
-    b.addEventListener('click', () => send({ type: 'free', kind: b.dataset.kind, jam: $('free-jam').checked }));
+    b.addEventListener('click', () => {
+      const kind = b.dataset.kind;
+      const before = (state && state.freeKind) || 'cookie';
+      // Berliner always come with a filling; leaving them restores the earlier choice.
+      if (kind === 'berliner' && before !== 'berliner') jamBefore = $('free-jam').checked;
+      send({ type: 'free', kind, jam: kind === 'berliner' || (before === 'berliner' ? jamBefore : $('free-jam').checked) });
+    });
   }
-  $('free-jam').addEventListener('change', () => send({ type: 'free', kind: (state && state.freeKind) || 'cookie', jam: $('free-jam').checked }));
+  $('free-jam').addEventListener('change', () => {
+    const kind = (state && state.freeKind) || 'cookie';
+    const jam = $('free-jam').checked;
+    // No Berliner without a filling: unticking it means baking something else.
+    send({ type: 'free', kind: kind === 'berliner' && !jam ? 'cookie' : kind, jam });
+  });
   $('again').addEventListener('click', () => send({ type: 'start' }));
   $('recipe-button').addEventListener('click', () => {
     if (recipeEl.hidden) openRecipe();

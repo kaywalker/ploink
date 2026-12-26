@@ -42,7 +42,9 @@
 
     <div id="lobby" class="lobby bake-lobby">
       <div class="lobby-card">
+        <div class="garland" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
         <p class="lobby-kicker">🍪 Plätzchen-Duell · Raum <strong id="lobby-code">--</strong></p>
+        <p id="season-note" class="season-note" hidden></p>
         <div class="mode-switch" role="group" aria-label="Spielart">
           <button id="mode-recipe" type="button" aria-pressed="true">📜 Nach Rezept</button>
           <button id="mode-free" type="button" aria-pressed="false">🎨 Freimodus</button>
@@ -52,8 +54,9 @@
             <button type="button" data-kind="cookie" aria-pressed="true">🍪 Plätzchen</button>
             <button type="button" data-kind="cake" aria-pressed="false">🍰 Kuchen</button>
             <button type="button" data-kind="torte" aria-pressed="false">🎂 Torte</button>
+            <button id="free-berliner" type="button" data-kind="berliner" aria-pressed="false" hidden>🍩 Berliner</button>
           </div>
-          <label class="jam-toggle"><input id="free-jam" type="checkbox"> 🍓 mit Marmelade</label>
+          <label class="jam-toggle"><input id="free-jam" type="checkbox"> <span id="free-jam-label">🍓 mit Marmelade</span></label>
         </div>
         <h2 id="lobby-title" class="lobby-title">Wer backt genauer nach Rezept?</h2>
         <ol id="rules-free" class="rules" hidden>
@@ -92,6 +95,7 @@
     <div id="results" class="results-overlay" hidden>
       <div class="results-card">
         <p class="lobby-kicker">🍽️ Der Vergleich</p>
+        <p id="season-greeting" class="season-greeting" hidden></p>
         <h2 id="results-title" class="lobby-title">…</h2>
         <button id="prize" class="prize" type="button" hidden>
           <span id="prize-emoji" class="prize-emoji">🥄</span>
@@ -126,6 +130,7 @@
       </div>
     </div>
 
+    <canvas id="fireworks" class="fireworks" aria-hidden="true" hidden></canvas>
     <div id="banner" class="countdown bake-banner" hidden></div>
     <div id="toasts" class="toasts" aria-live="polite"></div>
     <div id="offline" class="offline" hidden>Verbindung verloren – verbinde neu …</div>
@@ -134,6 +139,7 @@
   <script src="screen-mode.js"></script>
   <script src="shared/bake-hub.js"></script>
   <script src="shared/net.js"></script>
+  <script src="fireworks.js"></script>
   <script src="bake.js"></script>
 </body>
 </html>

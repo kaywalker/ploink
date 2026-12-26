@@ -812,3 +812,79 @@ body.bake {
 .coat-btn.picked { border-color: var(--bake-accent); background: rgba(255, 143, 171, 0.16); }
 .coat-swatch { width: 30px; height: 30px; border-radius: 50%; box-shadow: inset 0 -4px 0 rgba(0, 0, 0, 0.15), 0 0 0 2px rgba(255, 255, 255, 0.5); }
 .coat-name { max-width: 100%; overflow: hidden; font-size: 9.5px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---------- frying and filling Berliner ---------- */
+
+.fry-controls { grid-template-columns: 44px 1fr 44px; }
+.fill-controls { display: grid; grid-template-columns: 1fr 1.6fr 1.5fr; gap: 5px; flex: none; }
+.fill-controls .scale-btn { min-height: 44px; }
+.filling-choice { display: grid; gap: 8px; flex: none; }
+.filling-choice .coat-palette { grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.filling-choice .coat-btn { padding: 10px 2px; }
+.filling-choice .coat-swatch { width: 40px; height: 40px; }
+.filling-choice .coat-name { font-size: 12px; }
+.filling-title { margin: 4px 0 0; font-size: 15px; font-weight: 800; }
+.change-filling { flex: none; min-height: 40px; }
+.mustard-btn { flex: none; min-height: 44px; color: #3b2a05; background: #d8a51d; }
+.mustard-btn.on { box-shadow: 0 0 0 3px #fff4e2; }
+
+/* ---------- New Year's edition ---------- */
+
+.garland { display: none; }
+.season-note { margin: 0; padding: 8px 12px; font-size: 13px; font-weight: 700; line-height: 1.4; color: #2b2005; background: linear-gradient(135deg, #ffe9a8, #ffc94d); border-radius: 12px; }
+.season-greeting { margin: 0; font-size: 21px; font-weight: 900; color: #ffd66b; }
+
+.fireworks { position: absolute; inset: 0; z-index: 36; width: 100%; height: 100%; pointer-events: none; }
+
+body.silvester {
+  --bake-accent: #ffc94d;
+  background: radial-gradient(circle at 50% 0%, rgba(120, 130, 255, 0.14), transparent 60%), #070a1c;
+}
+
+body.silvester .bake-screen {
+  background:
+    radial-gradient(1.5px 1.5px at 12% 8%, #fff, transparent),
+    radial-gradient(1.5px 1.5px at 78% 5%, #ffe9a8, transparent),
+    radial-gradient(1px 1px at 44% 12%, #fff, transparent),
+    radial-gradient(1.5px 1.5px at 91% 17%, #cfe0ff, transparent),
+    radial-gradient(1px 1px at 27% 22%, #fff, transparent),
+    radial-gradient(1.5px 1.5px at 6% 88%, #ffe9a8, transparent),
+    radial-gradient(1px 1px at 62% 93%, #fff, transparent),
+    radial-gradient(1.5px 1.5px at 95% 84%, #fff, transparent),
+    radial-gradient(circle at 15% 0%, rgba(255, 201, 77, 0.16), transparent 45%),
+    radial-gradient(circle at 100% 100%, rgba(199, 125, 255, 0.18), transparent 45%),
+    linear-gradient(180deg, #0d1233, #1b1540);
+}
+
+body.silvester .station-kicker { color: #ffd66b; }
+body.silvester .bake-lobby { background: rgba(10, 13, 38, 0.55); }
+body.silvester .lobby-card, body.silvester .results-card { background: rgba(24, 26, 66, 0.96); border-color: rgba(255, 201, 77, 0.45); }
+body.silvester .results-overlay, body.silvester .recipe-overlay { background: rgba(6, 8, 26, 0.75); }
+body.silvester .bake-banner { background: rgba(10, 13, 38, 0.75); }
+body.silvester .mode-switch.three { grid-template-columns: repeat(2, 1fr); border-radius: 22px; }
+body.silvester .gift-overlay {
+  background: radial-gradient(circle at 50% 42%, rgba(255, 201, 77, 0.3), transparent 60%), rgba(8, 10, 32, 0.97);
+}
+
+body.silvester .garland {
+  display: flex;
+  justify-content: space-between;
+  margin: -4px -4px 2px;
+  padding-top: 2px;
+  border-top: 2px solid #35502f;
+}
+
+.garland i { width: 9px; height: 13px; background: var(--bulb); border-radius: 50% 50% 50% 50% / 40% 40% 60% 60%; box-shadow: 0 0 9px 2px var(--bulb); animation: bulb 1.6s ease-in-out infinite alternate; }
+.garland i:nth-child(3n + 1) { --bulb: #ffd23d; }
+.garland i:nth-child(3n + 2) { --bulb: #ff5d73; animation-delay: .5s; }
+.garland i:nth-child(3n) { --bulb: #4dd6ff; animation-delay: 1s; }
+@keyframes bulb { from { opacity: 1; } to { opacity: 0.45; } }
+
+@media (prefers-reduced-motion: reduce) { .garland i { animation: none; } }
+
+.fill-palette .coat-swatch { width: 26px; height: 26px; font-size: 16px; line-height: 26px; text-align: center; }
+.fill-palette .coat-name { font-size: 9px; line-height: 1.1; white-space: normal; hyphens: manual; }
+
+.sprinkle-jars.many { grid-template-columns: repeat(6, 1fr); }
+.sprinkle-jars.many .sprinkle-name { font-size: 9px; }
+.sprinkle-jars.many .sprinkle-icon { width: 34px; height: 34px; }

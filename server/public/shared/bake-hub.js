@@ -29,7 +29,22 @@
     soloFreePrizeScore: 80,     // ... and in the free mode (8 of 10 points)
     bakeMsPerMinute: 1600,      // oven clock on the phones: one recipe minute per 1.6 seconds
     stirTurns: 6,               // full circles in the bowl for a smooth dough
+    season: undefined,          // undefined: by date (SEASON); null or 'silvester' force it
   };
+
+  // The New Year's edition switches itself on and off: many Berliner recipes, Berliner in
+  // the free mode and fireworks. Midnight in Germany (UTC+1), wherever the hub runs.
+  const SEASON = {
+    id: 'silvester',
+    from: Date.UTC(2026, 11, 25, 23), // 26 December 2026, 0:00
+    to: Date.UTC(2027, 0, 9, 23),     // 10 January 2027, 0:00 (over from here on)
+  };
+
+  /** 'silvester' while the New Year's edition runs, otherwise null. */
+  function seasonOf(now = Date.now()) {
+    if (CONFIG.season !== undefined) return CONFIG.season;
+    return now >= SEASON.from && now < SEASON.to ? SEASON.id : null;
+  }
 
   const PLAYER_COLORS = ['#ff8fab', '#4dd6ff', '#7ee081', '#ffb84d'];
 
@@ -42,6 +57,10 @@
     roll: { title: 'Ausrollen', icon: '🪵' },
     cut: { title: 'Ausstechen', icon: '⭐' },
     bake: { title: 'Backen', icon: '🔥' },
+    shape: { title: 'Kugeln formen', icon: '🤲' },
+    fry: { title: 'Frittieren', icon: '🫧' },
+    cook: { title: 'Füllung kochen', icon: '🍯' },
+    fill: { title: 'Füllen', icon: '🍩' },
     icing: { title: 'Zuckerguss', icon: '🍋' },
     color: { title: 'Färben', icon: '🎨' },
     jam: { title: 'Marmelade kochen', icon: '🍓' },
@@ -74,6 +93,7 @@
     staerke: { name: 'Speisestärke', label: 'Speise­stärke', unit: 'g', emoji: '🌽', color: '#fbf3c9' },
     zitrone: { name: 'Zitronensaft', label: 'Zitronen­saft', unit: 'EL', emoji: '🍋', color: '#fff27a' },
     milch: { name: 'Milch', unit: 'EL', emoji: '🥛', color: '#fafafa' },
+    hefe: { name: 'Trockenhefe', label: 'Trocken­hefe', unit: 'g', emoji: '🫧', color: '#c9a878' }, // on the shelf for Berliner only
   };
   const UNIT_MAX = { g: 2000, Stk: 12, EL: 20 };
 
@@ -106,8 +126,13 @@
     mandel: { name: 'Mandelblättchen', label: 'Mandel­blättchen' },
     sterne: { name: 'Zuckersterne', label: 'Zucker­sterne' },
     herzen: { name: 'Zuckerherzen', label: 'Zucker­herzen' },
-    puder: { name: 'Puderzucker zum Bestäuben', label: 'Puder­zucker' },
+    puder: { name: 'Puderzucker zum Bestäuben', label: 'Puder­zucker', mass: true },
+    zimtzucker: { name: 'Zimtzucker', label: 'Zimt­zucker', mass: true, berliner: true },
+    gold: { name: 'Goldglitzer', label: 'Gold­glitzer', mass: true, berliner: true },
+    klee: { name: 'Zucker-Kleeblätter', label: 'Glücks­klee', berliner: true },
   };
+  // What cookies and cakes are decorated with (powdered sugar has its own recipes).
+  const COOKIE_SPRINKLES = Object.keys(SPRINKLES).filter((id) => id !== 'puder' && !SPRINKLES[id].berliner);
 
   // Marmalade: fruit from the crates and jam sugar, cooked on the stove.
   const FRUITS = {
@@ -134,6 +159,9 @@
     choc: { kind: 'cookie', label: 'Schokoplätzchen', stations: ['dough', 'roll', 'cut', 'bake', 'choc', 'sprinkle', 'plate'] },
     cake: { kind: 'cake', label: 'Rührkuchen' },   // stations depend on the topping
     torte: { kind: 'torte', label: 'Sahnetorte' }, // stations depend on crunch or not
+    classic: { kind: 'cookie', label: 'Plätzchen-Klassiker' }, // stations depend on the topping
+    tarte: { kind: 'cake', label: 'Tarte' },                  // stations depend on the topping
+    berliner: { kind: 'berliner', label: 'Berliner' },        // stations depend on filling and topping
   };
   const LEVELS = 5; // difficulty 0..4, picked at random
 
@@ -151,6 +179,30 @@
     { id: 'zimt', title: 'Zimtkuchen', amounts: [5, 8, 10] },
     { id: 'vanille', title: 'Vanillekuchen', amounts: [8, 16] },
     { id: 'honig', title: 'Honigkuchen', amounts: [60, 80, 100] },
+    { id: 'honig', title: 'Lebkuchen-Kuchen', amounts: [80, 100, 120], second: { id: 'zimt', amounts: [8, 10, 12] } },
+    { id: 'kakao', title: 'Schoko-Mandel-Kuchen', amounts: [30, 40], second: { id: 'mandeln', amounts: [75, 100] } },
+  ];
+  // Cookies everybody knows. Amounts are varied a little from round to round.
+  const CLASSICS = [
+    { title: 'Zimtsterne', dough: { mandeln: 250, puderzucker: 125, eier: 2, zimt: 8 }, mm: 7, cut: { stern: 6 }, temp: 160, minutes: 12, icing: true, sprinkles: ['mandel'] },
+    { title: 'Vanillekipferl', dough: { mehl: 250, butter: 200, zucker: 80, mandeln: 100, vanille: 16 }, mm: 7, cut: { mond: 6 }, temp: 175, minutes: 12, sprinkles: ['puder'] },
+    { title: 'Linzer Herzen', dough: { mehl: 200, butter: 150, zucker: 100, mandeln: 100, eier: 1, zimt: 5 }, mm: 4, cut: { herz: 8 }, temp: 180, minutes: 11, jam: 'johannisbeere', sprinkles: ['puder'] },
+    { title: 'Engelsaugen', dough: { mehl: 250, butter: 150, zucker: 75, eier: 1, vanille: 8 }, mm: 6, cut: { kreis: 7 }, temp: 175, minutes: 13, jam: 'himbeere', sprinkles: ['puder'] },
+    { title: 'Lebkuchen vom Weihnachtsmarkt', dough: { mehl: 300, honig: 120, zucker: 75, eier: 1, zimt: 10, backpulver: 5 }, mm: 6, cut: { tanne: 4, glocke: 3 }, temp: 180, minutes: 13, choc: 'zartbitter', sprinkles: ['mandel'] },
+    { title: 'Heidesand', dough: { mehl: 250, butter: 175, zucker: 100, vanille: 8, salz: 3 }, mm: 6, cut: { kreis: 8 }, temp: 170, minutes: 13, sprinkles: ['puder'] },
+    { title: 'Kokosglöckchen', dough: { mehl: 200, butter: 125, puderzucker: 75, eier: 1, milch: 2 }, mm: 5, cut: { glocke: 7 }, temp: 175, minutes: 10, icing: true, sprinkles: ['kokos'] },
+    { title: 'Schoko-Schneebälle', dough: { mehl: 200, kakao: 40, zucker: 120, butter: 75, eier: 2, backpulver: 5 }, mm: 7, cut: { kreis: 6 }, temp: 180, minutes: 11, sprinkles: ['puder'] },
+    { title: 'Zitronenblüten', dough: { mehl: 250, butter: 125, zucker: 90, eier: 1, zitrone: 2 }, mm: 4, cut: { blume: 8 }, temp: 180, minutes: 10, icing: true, color: 'gelb', sprinkles: ['perlen'] },
+    { title: 'Sternentaler', dough: { mehl: 250, butter: 125, honig: 60, zucker: 50, eier: 1 }, mm: 4, cut: { stern: 6, kreis: 3 }, temp: 175, minutes: 10, icing: true, color: 'gelb', sprinkles: ['silber', 'sterne'] },
+    { title: 'Mondscheinkekse', dough: { mehl: 225, kakao: 30, butter: 125, zucker: 90, eier: 1 }, mm: 5, cut: { mond: 7 }, temp: 180, minutes: 11, choc: 'weiss', sprinkles: ['silber'] },
+  ];
+  // Shortcrust in the flat tin, with jam, chocolate or lemon icing on top.
+  const TARTES = [
+    { title: 'Erdbeer-Tarte', jam: 'erdbeere', sprinkles: ['mandel'] },
+    { title: 'Aprikosen-Tarte', jam: 'aprikose', sprinkles: ['mandel', 'puder'] },
+    { title: 'Heidelbeer-Tarte', jam: 'heidelbeere', sprinkles: ['puder'] },
+    { title: 'Schokoladen-Tarte', choc: 'zartbitter', sprinkles: ['kokos'], cocoa: true },
+    { title: 'Zitronen-Tarte', icing: true, color: 'gelb', sprinkles: ['perlen'] },
   ];
   const TORTES = [
     { id: 'krokant', title: 'Krokant-Sahnetorte', fruit: null, crunch: true, coats: ['sahne', 'karamell'] },
@@ -158,6 +210,10 @@
     { id: 'schwarzwald', title: 'Schwarzwälder Kirschtorte', fruit: 'kirsche', crunch: false, cocoa: true, raspel: true, coats: ['sahne'] },
     { id: 'himbeer', title: 'Himbeer-Crunch-Torte', fruit: 'himbeere', crunch: true, coats: ['erdbeer', 'blaubeer', 'sahne'] },
     { id: 'nuss', title: 'Haselnuss-Crunch-Torte', fruit: null, crunch: true, nut: 'haselnuss', cocoa: true, raspel: true, coats: ['schoko', 'karamell'] },
+    { id: 'schokokirsch', title: 'Schoko-Kirsch-Torte', fruit: 'kirsche', crunch: false, cocoa: true, raspel: true, coats: ['schoko'] },
+    { id: 'pistazie', title: 'Pistazien-Himbeer-Torte', fruit: 'himbeere', crunch: false, coats: ['pistazie'] },
+    { id: 'zitrone', title: 'Zitronen-Minz-Torte', fruit: null, crunch: false, coats: ['zitrone'] },
+    { id: 'traum', title: 'Erdbeer-Crunch-Torte', fruit: 'erdbeere', crunch: true, coats: ['erdbeer', 'sahne'] },
   ];
   // What the outside of a torte is spread with.
   const COATS = {
@@ -188,6 +244,80 @@
     minze: { one: 'Minzblatt', many: 'Minzblätter' },
     mandel: { one: 'Häufchen Mandelblättchen', many: 'Häufchen Mandelblättchen' },
   };
+  // What goes into a Berliner with the piping syringe.
+  // `pot` is what has to be cooked for it: ingredient id and possible amounts; the jam
+  // sugar is always half of the fruit (null). `minutes` = simmering time from, to.
+  const FILLINGS = {
+    erdbeere: { name: 'Erdbeermarmelade', label: 'Erdbeer', color: '#d7263d', jam: true, pot: { erdbeere: [200, 300, 400], gelierzucker: null }, minutes: [3, 5] },
+    himbeere: { name: 'Himbeermarmelade', label: 'Himbeer', color: '#c2185b', jam: true, pot: { himbeere: [200, 300, 400], gelierzucker: null }, minutes: [3, 5] },
+    aprikose: { name: 'Aprikosenmarmelade', label: 'Apri­kose', color: '#f39c34', jam: true, pot: { aprikose: [200, 300, 400], gelierzucker: null }, minutes: [3, 5] },
+    kirsche: { name: 'Kirschmarmelade', label: 'Kirsch', color: '#7b1026', jam: true, pot: { kirsche: [200, 300, 400], gelierzucker: null }, minutes: [3, 5] },
+    johannisbeere: { name: 'Johannisbeergelee', label: 'Johan­nis­beer', color: '#9b1b30', jam: true, pot: { johannisbeere: [200, 300, 400], gelierzucker: null }, minutes: [3, 5] },
+    heidelbeere: { name: 'Heidelbeermarmelade', label: 'Heidel­beer', color: '#3b2a6b', jam: true, pot: { heidelbeere: [200, 300, 400], gelierzucker: null }, minutes: [3, 5] },
+    pflaume: { name: 'Pflaumenmus', label: 'Pflaume', color: '#4a1f3d', jam: true, pot: { pflaume: [200, 300, 400], zucker: [50, 75, 100], zimt: [2, 4] }, minutes: [5, 7] },
+    punsch: { name: 'Kinderpunsch-Gelee', label: 'Punsch', color: '#a3243b', jam: true, pot: { punsch: [200, 300, 400], gelierzucker: null }, minutes: [3, 5] },
+    vanille: { name: 'Vanillepudding', label: 'Vanille', color: '#f7dd82', pot: { milch: [200, 300, 400], zucker: [25, 50], staerke: [20, 30, 40], vanille: [8, 16] }, minutes: [1, 3] },
+    nougat: { name: 'Nougatcreme', label: 'Nougat', color: '#7a4a2b', pot: { haselnuss: [50, 75, 100], vollmilch: [100, 150], sahne: [100, 150, 200] }, minutes: [1, 3] },
+    karamell: { name: 'Karamellcreme', label: 'Karamell', color: '#c9853f', pot: { zucker: [100, 125, 150], butter: [50, 75], sahne: [100, 150, 200] }, minutes: [3, 5] },
+    zitrone: { name: 'Zitronencreme', label: 'Zitrone', color: '#fff07a', pot: { zitrone: [50, 75, 100], zucker: [50, 75, 100], eier: [1, 2], butter: [50, 75] }, minutes: [2, 4] },
+    pistazie: { name: 'Pistaziencreme', label: 'Pistazie', color: '#a9cc72', pot: { pistazie: [50, 75, 100], weiss: [100, 150], sahne: [100, 150, 200] }, minutes: [1, 3] },
+  };
+  /** Everything that can go into the pot for a filling; portion = one tap. */
+  const COOK_ITEMS = {
+    ...Object.fromEntries(Object.entries(FRUITS).map(([id, f]) => [id, { name: f.name, unit: 'g', portion: 50, color: f.color, fruit: true }])),
+    pflaume: { name: 'Pflaumen', unit: 'g', portion: 50, color: '#5b2a63', fruit: true },
+    gelierzucker: { name: 'Gelierzucker', unit: 'g', portion: 50, color: '#ffffff' },
+    punsch: { name: 'Kinderpunsch', unit: 'ml', portion: 50, color: '#a3243b' },
+    zucker: { name: 'Zucker', unit: 'g', portion: 25, color: '#ffffff' },
+    zimt: { name: 'Zimt', unit: 'g', portion: 2, color: '#a0582f' },
+    milch: { name: 'Milch', unit: 'ml', portion: 50, color: '#fafafa' },
+    staerke: { name: 'Speisestärke', unit: 'g', portion: 10, color: '#fbf3c9' },
+    vanille: { name: 'Vanillezucker', unit: 'g', portion: 8, color: '#f5e9b8' },
+    haselnuss: { name: 'gemahlene Haselnüsse', short: 'Haselnüsse', unit: 'g', portion: 25, color: '#a8743f', plural: true },
+    pistazie: { name: 'gemahlene Pistazien', short: 'Pistazien', unit: 'g', portion: 25, color: '#8fb35a', plural: true },
+    vollmilch: { name: 'Vollmilch-Schokolade', unit: 'g', portion: 50, color: '#6b4128' },
+    weiss: { name: 'weiße Schokolade', unit: 'g', portion: 50, color: '#f1e6cf' },
+    sahne: { name: 'Sahne', unit: 'ml', portion: 50, color: '#fffdf6' },
+    butter: { name: 'Butter', unit: 'g', portion: 25, color: '#f6dd7c' },
+    zitrone: { name: 'Zitronensaft', unit: 'ml', portion: 25, color: '#fff27a' },
+    eier: { name: 'Eier', one: 'Ei', unit: 'Stk', portion: 1, color: '#f6c343', plural: true },
+  };
+  function cookAmount(id, n) {
+    const c = COOK_ITEMS[id];
+    return c.unit === 'Stk' ? `${n} ${n === 1 ? c.one : c.name}` : `${n} ${c.unit} ${c.name}`;
+  }
+  const MAX_BALLS = 12;
+  /** Weight of the dough in grams; eggs and spoons are estimated. */
+  function doughMass(added) {
+    return Object.entries(added || {}).reduce((sum, [id, n]) => {
+      const unit = INGREDIENTS[id] ? INGREDIENTS[id].unit : null;
+      return sum + (unit === 'g' ? n : unit === 'EL' ? n * 15 : unit === 'Stk' ? n * 50 : 0);
+    }, 0);
+  }
+  const MUSTARD = '#d8a51d';
+  const BURST_GRAMS = 45; // more filling than this and the Berliner bursts
+
+  // Berliner. cook: the filling is cooked at the stove first. always: stays in the recipe
+  // box when the New Year's edition is over.
+  const BERLINER = [
+    { title: 'Klassische Berliner', fill: 'erdbeere', sprinkles: ['puder'], always: true },
+    { title: 'Himbeer-Berliner', fill: 'himbeere', icing: 'rosa', sprinkles: ['perlen'] },
+    { title: 'Aprikosen-Krapfen', fill: 'aprikose', sprinkles: ['puder'] },
+    { title: 'Pflaumenmus-Berliner', fill: 'pflaume', sprinkles: ['zimtzucker'] },
+    { title: 'Vanillepudding-Berliner', fill: 'vanille', choc: 'zartbitter', sprinkles: ['schoko'] },
+    { title: 'Nougat-Berliner', fill: 'nougat', choc: 'vollmilch', sprinkles: ['mandel'] },
+    { title: 'Kinderpunsch-Berliner', fill: 'punsch', icing: 'rot', sprinkles: ['sterne'] },
+    { title: 'Karamell-Gold-Berliner', fill: 'karamell', choc: 'weiss', sprinkles: ['gold'] },
+    { title: 'Zitronen-Berliner', fill: 'zitrone', icing: 'gelb', sprinkles: ['perlen', 'kokos'] },
+    { title: 'Pistazien-Berliner', fill: 'pistazie', choc: 'weiss', sprinkles: ['kokos'] },
+    { title: 'Konfetti-Berliner', fill: 'vanille', icing: 'orange', sprinkles: ['bunt', 'sterne'] },
+    { title: 'Glücksklee-Berliner', fill: 'pistazie', icing: 'gruen', sprinkles: ['klee'] },
+    { title: 'Feuerwerks-Berliner', fill: 'kirsche', choc: 'zartbitter', sprinkles: ['gold', 'sterne'] },
+    { title: 'Mitternachts-Berliner', fill: 'heidelbeere', icing: 'blau', sprinkles: ['silber'] },
+    { title: 'Neujahrskuss-Berliner', fill: 'himbeere', choc: 'weiss', sprinkles: ['herzen'] },
+    { title: 'Berliner-Roulette', fill: 'erdbeere', mustard: 1, sprinkles: ['puder'] },
+  ];
+
   const CRUNCH_ITEMS = {
     mandeln: { name: 'gehackte Mandeln', portion: 25, color: '#d9b88f', plural: true },
     haselnuss: { name: 'gehackte Haselnüsse', portion: 25, color: '#a8743f', plural: true },
@@ -306,9 +436,8 @@
     const shapes = shuffle(Object.keys(SHAPES), rng).slice(0, shapeCount);
     const cut = shapes.map((shape, i) => ({ shape, count: i === 0 ? between(shapeCount === 3 ? 3 : 4, shapeCount === 1 ? 8 : 6, 1, rng) : between(2, 4, 1, rng) }));
 
-    const sprinklePool = Object.keys(SPRINKLES).filter((id) => id !== 'puder');
     const sprinkleCount = level === 0 ? 1 : level === 1 ? (rng() < 0.5 ? 1 : 2) : 2;
-    let sprinkles = shuffle(sprinklePool, rng).slice(0, sprinkleCount);
+    let sprinkles = shuffle(COOKIE_SPRINKLES, rng).slice(0, sprinkleCount);
 
     const recipe = {
       type,
@@ -356,6 +485,7 @@
       { id: 'milch', amount: between(4, 8, 1, rng) },
       { id: 'backpulver', amount: 15 },
       { id: cake.id, amount: pick(cake.amounts, rng) },
+      ...(cake.second ? [{ id: cake.second.id, amount: pick(cake.second.amounts, rng) }] : []),
     ];
     if (level >= 3) dough.push({ id: 'salz', amount: pick([2, 3], rng) });
     const form = pick(['springform', 'kastenform', 'gugelhupf'], rng);
@@ -370,7 +500,7 @@
       bake: { temp: between(160, 180, fine ? 5 : 10, rng), minutes: between(40, 60, 5, rng), msPerMinute: 600 },
       title: `${cake.title}${form === 'gugelhupf' ? ' im Gugelhupf' : form === 'kastenform' ? ' aus der Kastenform' : ''}`,
     };
-    const extras = shuffle(Object.keys(SPRINKLES).filter((id) => id !== 'puder'), rng);
+    const extras = shuffle(COOKIE_SPRINKLES, rng);
     if (topping === 'icing') {
       recipe.icing = [
         { id: 'puderzucker', amount: between(150, 250, fine ? 5 : 25, rng) },
@@ -448,20 +578,140 @@
     return recipe;
   }
 
-  function recipeOfType(type, level, rng) {
+  function lemonIcing(level, rng) {
+    return [
+      { id: 'puderzucker', amount: between(100, 200, level >= 2 ? 5 : 25, rng) },
+      { id: 'zitrone', amount: between(2, 4, 1, rng) },
+    ];
+  }
+
+  function jamOf(fruit, rng) {
+    const fruitG = between(300, 500, 100, rng);
+    return { fruit, fruitG, ratio: 2, sugarG: fruitG / 2, minutes: between(3, 5, 1, rng) };
+  }
+
+  /** The filling of a Berliner, always cooked by the bakers themselves. */
+  function cookOf(fill, rng) {
+    const f = FILLINGS[fill];
+    const items = [];
+    for (const [id, amounts] of Object.entries(f.pot)) items.push({ id, amount: amounts ? pick(amounts, rng) : items[0].amount / 2 });
+    return { fill, items, minutes: between(f.minutes[0], f.minutes[1], 1, rng) };
+  }
+
+  /** Adds the topping of a catalogue entry (jam, choc, icing + color) and returns its stations. */
+  function addTopping(recipe, v, level, rng) {
+    if (v.jam) {
+      recipe.jam = jamOf(v.jam, rng);
+      return ['jam'];
+    }
+    if (v.choc) {
+      recipe.choc = { kind: v.choc, grams: between(100, 200, 50, rng), temp: between(40, 50, 5, rng) };
+      return ['choc'];
+    }
+    if (!v.icing) return [];
+    recipe.icing = lemonIcing(level, rng);
+    if (!v.color) return ['icing'];
+    recipe.color = { id: v.color, drops: between(2, 5, 1, rng) };
+    return ['icing', 'color'];
+  }
+
+  function classicRecipe(level, rng) {
+    const v = pick(CLASSICS, rng);
+    const k = pick(level >= 2 ? [0.8, 0.9, 1, 1.1, 1.2] : [0.8, 1, 1.2], rng);
+    const grams = (id, g) => (INGREDIENTS[id].unit !== 'g' ? g : g * k < 20 ? Math.round(g * k) : Math.round((g * k) / 5) * 5);
+    const recipe = {
+      type: 'classic',
+      kind: 'cookie',
+      level,
+      label: TYPES.classic.label,
+      title: v.title,
+      dough: Object.entries(v.dough).map(([id, g]) => ({ id, amount: grams(id, g) })),
+      mm: v.mm,
+      cut: Object.entries(v.cut).map(([shape, count]) => ({ shape, count: count - between(0, 1, 1, rng) })),
+      bake: { temp: v.temp, minutes: v.minutes },
+      sprinkles: v.sprinkles,
+    };
+    recipe.stations = ['dough', 'roll', 'cut', 'bake', ...addTopping(recipe, v, level, rng), 'sprinkle', 'plate'];
+    return recipe;
+  }
+
+  function tarteRecipe(level, rng) {
+    const fine = level >= 2;
+    const v = pick(TARTES, rng);
+    const recipe = {
+      type: 'tarte',
+      kind: 'cake',
+      level,
+      label: 'Tarte aus Mürbeteig',
+      title: v.title,
+      dough: [
+        { id: 'mehl', amount: between(200, 300, fine ? 5 : 25, rng) },
+        { id: 'butter', amount: between(100, 150, fine ? 5 : 25, rng) },
+        { id: 'zucker', amount: between(50, 100, fine ? 5 : 25, rng) },
+        { id: 'eier', amount: 1 },
+        ...(v.cocoa ? [{ id: 'kakao', amount: pick([20, 25, 30], rng) }] : []),
+        ...(level >= 3 ? [{ id: 'salz', amount: pick([2, 3], rng) }] : []),
+      ],
+      form: 'tarteform',
+      bake: { temp: between(170, 190, fine ? 5 : 10, rng), minutes: between(25, 35, 5, rng), msPerMinute: 600 },
+      sprinkles: v.sprinkles,
+    };
+    recipe.stations = ['dough', 'form', 'bake', ...addTopping(recipe, v, level, rng), 'sprinkle', 'plate'];
+    return recipe;
+  }
+
+  function berlinerRecipe(level, rng, season) {
+    const fine = level >= 2;
+    const v = pick(season ? BERLINER : BERLINER.filter((b) => b.always), rng);
+    const recipe = {
+      type: 'berliner',
+      kind: 'berliner',
+      level,
+      label: season ? 'Silvester-Berliner' : 'Berliner aus Hefeteig',
+      title: v.title,
+      dough: [
+        { id: 'mehl', amount: between(250, 400, fine ? 5 : 25, rng) },
+        { id: 'zucker', amount: between(30, 60, fine ? 5 : 10, rng) },
+        { id: 'butter', amount: between(40, 70, fine ? 5 : 10, rng) },
+        { id: 'eier', amount: between(1, 3, 1, rng) },
+        { id: 'milch', amount: between(5, 9, 1, rng) },
+        { id: 'hefe', amount: pick([7, 14], rng) },
+        ...(level >= 3 ? [{ id: 'salz', amount: pick([3, 5], rng) }] : []),
+      ],
+      balls: { count: between(4, 7, 1, rng), grams: between(40, 70, fine ? 5 : 10, rng) },
+      fry: { temp: between(160, 180, fine ? 5 : 10, rng), minutes: between(2, 4, fine ? 0.5 : 1, rng), msPerMinute: 3000 },
+      fill: { id: v.fill, grams: between(15, 30, 5, rng), mustard: v.mustard || 0 },
+      sprinkles: v.sprinkles,
+    };
+    // The dough has to be enough for all the balls, with a little to spare.
+    const mass = doughMass(Object.fromEntries(recipe.dough.map((d) => [d.id, d.amount])));
+    recipe.balls.count = Math.min(recipe.balls.count, Math.floor((mass * 0.93) / recipe.balls.grams));
+    recipe.cook = cookOf(v.fill, rng);
+    const topping = addTopping(recipe, { ...v, color: v.icing }, level, rng);
+    recipe.stations = ['dough', 'shape', 'fry', 'cook', 'fill', ...topping, 'sprinkle', 'plate'];
+    return recipe;
+  }
+
+  function recipeOfType(type, level, rng, season) {
+    if (type === 'berliner') return berlinerRecipe(level, rng, season);
+    if (type === 'classic') return classicRecipe(level, rng);
+    if (type === 'tarte') return tarteRecipe(level, rng);
     if (type === 'cake') return cakeRecipe(level, rng);
     if (type === 'torte') return torteRecipe(level, rng);
     return cookieRecipe(type, level, rng);
   }
 
-  /** A random recipe. opts: { type, level, avoid: [titles] } */
+  /** A random recipe. opts: { type, level, avoid: [titles], season } */
   function makeRecipe(opts = {}, rng = Math.random) {
     const level = opts.level !== undefined ? Math.max(0, Math.min(LEVELS - 1, Math.floor(opts.level))) : Math.floor(rng() * LEVELS);
     const avoid = new Set(opts.avoid || []);
+    const season = opts.season !== undefined ? opts.season : seasonOf();
     let recipe = null;
     for (let i = 0; i < 40; i++) {
-      const type = opts.type && TYPES[opts.type] ? opts.type : pick(Object.keys(TYPES), rng);
-      recipe = recipeOfType(type, level, rng);
+      // In the New Year's edition anything but Berliner is rare.
+      const type = opts.type && TYPES[opts.type] ? opts.type
+        : season && rng() < 0.9 ? 'berliner' : pick(Object.keys(TYPES), rng);
+      recipe = recipeOfType(type, level, rng, season);
       if (!avoid.has(recipe.title)) break;
     }
     return recipe;
@@ -477,7 +727,9 @@
     { id: 'kreativ', title: 'Kreativität', icon: '🎨' },
   ];
 
-  const FREE_KINDS = ['cookie', 'cake', 'torte'];
+  const FREE_KINDS = ['cookie', 'cake', 'torte', 'berliner'];
+  /** Berliner are on offer in the free mode during the New Year's edition only. */
+  const freeKinds = (season = seasonOf()) => FREE_KINDS.filter((k) => k !== 'berliner' || season);
   const FREE_TIPS = {
     dough: ['Mehl, Butter, Zucker und ein Ei sind eine gute Grundlage', 'etwas Besonderes dazu? Zimt, Kakao, Honig …', 'gut verrühren'],
     form: ['jede Form ist erlaubt', 'gut einfetten, sonst klebt es'],
@@ -491,6 +743,10 @@
     roll: ['3 bis 7 mm sind ideal'],
     cut: ['so viele Formen, wie du magst'],
     bake: ['bei 160 bis 200 °C', 'goldbraun wieder rausholen'],
+    shape: ['fünf bis acht Kugeln, jede etwa 50 g', 'alle gleich groß und schön rund'],
+    fry: ['das Fett auf etwa 170 °C erhitzen', 'ungefähr 3 Minuten pro Seite', 'das Wenden nicht vergessen!'],
+    cook: ['Marmelade oder lieber Pudding, Nougat, Karamell …? Du entscheidest!', 'Zutaten in den Topf, aufkochen und immer rühren', 'Marmelade 3 bis 5 Minuten, Cremes 1 bis 3 Minuten'],
+    fill: ['hinein kommt, was du gekocht hast', '15 bis 30 g – bei zu viel platzt er', 'wer frech ist, schmuggelt einen mit Senf darunter'],
     icing: ['Puderzucker mit etwas Zitronensaft', 'nicht zu flüssig'],
     color: ['deine Lieblingsfarbe – oder eine eigene Mischung'],
     sprinkle: ['Guss aufpinseln', 'Streusel nach Lust und Laune'],
@@ -501,26 +757,29 @@
    * The free "recipe": stations only, plus hidden reference values for the looks.
    * kind: cookie | cake | torte, jam: with a marmalade station.
    */
-  function makeFreeRecipe(kind = 'cookie', jam = false) {
+  function makeFreeRecipe(kind = 'cookie', withJam = false) {
     const k = FREE_KINDS.includes(kind) ? kind : 'cookie';
+    const jam = withJam || k === 'berliner'; // there is no Berliner without a filling
     const stations = {
       cookie: ['dough', 'roll', 'cut', 'bake', ...(jam ? ['jam'] : ['icing', 'color']), 'sprinkle', 'plate'],
       cake: ['dough', 'form', 'bake', jam ? 'jam' : 'icing', 'sprinkle', 'plate'],
       torte: ['dough', 'form', 'bake', 'layers', 'cream', 'crunch', ...(jam ? ['jam'] : []), 'assemble', 'coat', 'top', 'plate'],
+      berliner: ['dough', 'shape', 'fry', 'cook', 'fill', 'icing', 'color', 'sprinkle', 'plate'],
     }[k];
-    const names = { cookie: 'Plätzchen', cake: 'Kuchen', torte: 'Torte' };
+    const names = { cookie: 'Plätzchen', cake: 'Kuchen', torte: 'Torte', berliner: 'Berliner' };
     return {
       type: 'free',
       kind: k,
       free: true,
       jamChoice: !!jam,
       level: 0,
-      title: `Freies Backen: ${names[k]}${jam ? ' mit Marmelade' : ''}`,
+      title: `Freies Backen: ${names[k]}${k === 'berliner' ? ' mit eigener Füllung' : jam ? ' mit Marmelade' : ''}`,
       label: 'Freimodus – ganz ohne Rezept',
       stations,
       dough: [],
       cut: [],
       mm: 5,
+      fry: { temp: 170, minutes: 3, msPerMinute: 3000 },
       bake: k === 'cookie' ? { temp: 180, minutes: 11 } : { temp: 175, minutes: k === 'cake' ? 50 : 30, msPerMinute: 600 },
       icing: [{ id: 'puderzucker', amount: 150 }, { id: 'zitrone', amount: 3 }],
       sprinkles: [],
@@ -688,9 +947,111 @@
     return juryResult({ geschmack: taste, backkunst: bake, deko: deco, kreativ: crea });
   }
 
+  /** The jury for free Berliner. */
+  function scoreFreeBerliner(steps, recipe) {
+    const s = steps || {};
+    const d = s.dough ? s.dough.added : {};
+    const g = (id) => d[id] || 0;
+    const look = lookOf(s, recipe);
+    const flavours = [...FLAVOURS.map((f) => f.id), 'zitrone'].filter((id) => g(id) > 0);
+    const add = (cat, n, note) => {
+      cat.score += n;
+      if (note) cat.notes.push(note);
+    };
+    const count = Object.values(look.shapes).reduce((a, b) => a + b, 0);
+    const fill = look.fill;
+
+    const taste = { score: 100, notes: [] };
+    if (Object.keys(d).length === 0) {
+      taste.score = 0;
+      taste.notes.push('kein Teig angerührt');
+    } else {
+      const mehl = g('mehl') + g('staerke');
+      if (mehl < 120) add(taste, -40, 'viel zu wenig Mehl');
+      else {
+        const sweet = (g('zucker') + g('puderzucker') + g('honig') * 0.8 + g('vanille')) / mehl;
+        if (sweet < 0.05) add(taste, -10, 'der Teig ist kaum süß');
+        else if (sweet > 0.5) add(taste, -20, 'viel zu süß');
+        const fat = g('butter') / mehl;
+        if (fat < 0.05) add(taste, -10, 'etwas trocken');
+        else if (fat > 0.5) add(taste, -20, 'zu fettig');
+        else taste.notes.push('schön saftig');
+      }
+      if (g('eier') === 0) add(taste, -10, 'ohne Ei wird er zäh');
+      if (g('salz') > 8) add(taste, -40, 'versalzen!');
+      if (flavours.length > 3) add(taste, -15, 'zu viele Aromen durcheinander');
+      if (s.dough.stir < 0.9) add(taste, -15, 'klumpig gerührt');
+      if (!fill) add(taste, -30, 'ein Berliner ohne Füllung?!');
+      else if (fill.grams < 10) add(taste, -15, 'von der Füllung schmeckt man kaum etwas');
+      else taste.notes.push(`gefüllt mit ${FILLINGS[fill.id].name}`);
+      if (s.cook && s.cook.burnt > 1) add(taste, -10, 'Füllung angebrannt');
+      if (fill && s.cook) {
+        const missing = Object.keys(FILLINGS[fill.id].pot).filter((id) => !s.cook.added[id]);
+        if (missing.length) add(taste, -8 * missing.length, `in der Füllung ${COOK_ITEMS[missing[0]].plural || COOK_ITEMS[missing[0]].fruit ? 'fehlen' : 'fehlt'} ${COOK_ITEMS[missing[0]].name}`);
+        if (s.cook.boilMinutes < 1) add(taste, -10, 'die Füllung ist noch flüssig');
+      }
+    }
+
+    const bake = { score: 100, notes: [] };
+    if (count === 0) {
+      bake.score = 0;
+      bake.notes.push('keine Kugeln geformt');
+    } else {
+      const raising = g('hefe') || g('backpulver');
+      if (!raising) add(bake, -25, 'ohne Hefe geht er nicht auf');
+      else if (g('hefe') > 40) add(bake, -10, 'schmeckt stark nach Hefe');
+      else bake.notes.push('luftig aufgegangen');
+      const sizes = s.shape.balls.map((b) => b.g);
+      const average = sizes.reduce((a, b) => a + b, 0) / count;
+      if (average < 25) add(bake, -10, 'winzige Berliner');
+      else if (average > 110) add(bake, -15, 'riesig – innen noch teigig');
+      if (Math.max(...sizes) > Math.min(...sizes) * 1.7) add(bake, -10, 'ganz unterschiedlich groß');
+      if (s.shape.balls.some((b) => b.round < 0.85)) add(bake, -10, 'nicht alle sind rund geformt');
+      else bake.notes.push('schön rund geformt');
+      if (!s.fry || (!s.fry.sides[0] && !s.fry.sides[1])) add(bake, -60, 'gar nicht frittiert');
+      else {
+        const [a, b] = look.sides;
+        const worst = Math.max(a, b);
+        if (worst > 1.6) add(bake, -50, 'verbrannt!');
+        else if (worst > 1.3) add(bake, -20, 'recht dunkel');
+        else if (Math.min(a, b) < 0.2) add(bake, -30, 'das Wenden vergessen');
+        else if (Math.min(a, b) < 0.75) add(bake, -20, 'noch etwas blass');
+        else bake.notes.push('auf beiden Seiten goldbraun');
+      }
+      if (fill && fill.burst) add(bake, -20, 'zu voll – geplatzt!');
+    }
+
+    const deco = { score: 15, notes: [] };
+    const kinds = look.sprinkles.length;
+    if (look.glaze) {
+      add(deco, 30);
+      if (look.glaze.texture === 'smooth') add(deco, 15, 'glänzender Guss');
+      else add(deco, -10, look.glaze.texture === 'runny' ? 'der Guss läuft davon' : 'der Guss klumpt');
+      if (s.color && Object.keys(s.color.drops).length) add(deco, 10, 'schöne Farbe');
+    } else deco.notes.push('ohne Guss');
+    if (kinds === 0) deco.notes.push('ohne Streusel etwas schlicht');
+    else if (kinds <= 3) add(deco, 25, 'liebevoll bestreut');
+    else add(deco, 10, 'etwas überladen');
+    if (look.sprinkles.includes('gold') || look.sprinkles.includes('klee')) add(deco, 10, 'richtig festlich');
+    if (fill && fill.burst) add(deco, -15);
+    if (count === 0) deco.score = 0;
+
+    const crea = { score: count ? 20 : 0, notes: [] };
+    if (fill) add(crea, ['erdbeere', 'himbeere', 'pflaume'].includes(fill.id) ? 12 : 22, `Füllung: ${FILLINGS[fill.id].label}`);
+    add(crea, Math.min(3, flavours.length) * 8);
+    add(crea, Math.min(3, kinds) * 7);
+    if (s.color && Object.keys(s.color.drops).length === 2) add(crea, 10, 'eigene Mischfarbe');
+    if (s.cook && Object.keys(s.cook.added).length) add(crea, 10, 'selbst gekochte Füllung');
+    if (look.mustard === 1) add(crea, 12, 'einer ist mit Senf – Berliner-Roulette! 😈');
+    else if (look.mustard > 1) add(crea, 5, 'ganz schön viel Senf …');
+    if (crea.score < 30) crea.notes.push('trau dich mehr!');
+    return juryResult({ geschmack: taste, backkunst: bake, deko: deco, kreativ: crea });
+  }
+
   /** The jury: 0–100 per category, short comments, a total and a verdict. */
   function scoreFree(steps, recipe = makeFreeRecipe()) {
     if (recipe.kind === 'cake' || recipe.kind === 'torte') return scoreFreeBig(steps, recipe);
+    if (recipe.kind === 'berliner') return scoreFreeBerliner(steps, recipe);
     const s = steps || {};
     const d = s.dough ? s.dough.added : {};
     const g = (id) => d[id] || 0;
@@ -799,10 +1160,16 @@
     if (recipe.free) return Object.fromEntries(recipe.stations.map((id) => [id, FREE_TIPS[id] || ['ganz wie du magst']]));
     const lines = {
       dough: [...recipe.dough.map((d) => formatAmount(d.id, d.amount)), 'alles glatt verrühren'],
-      bake: [`bei ${recipe.bake.temp} °C`, `${recipe.bake.minutes} Minuten backen`],
-      plate: [recipe.kind === 'cookie' ? 'alle Plätzchen auf den Teller legen' : 'auf die Tortenplatte heben'],
+      plate: [recipe.kind === 'cookie' ? 'alle Plätzchen auf den Teller legen' : recipe.kind === 'berliner' ? 'alle Berliner auf den Teller legen' : 'auf die Tortenplatte heben'],
     };
-    if (recipe.kind === 'cookie') {
+    if (recipe.bake) lines.bake = [`bei ${recipe.bake.temp} °C`, `${recipe.bake.minutes} Minuten backen`];
+    if (recipe.fry) lines.fry = [`Fett auf ${recipe.fry.temp} °C erhitzen`, `jede Seite ${num(recipe.fry.minutes)} Minuten`, 'einmal wenden'];
+    if (recipe.fill) {
+      lines.fill = [`je ${recipe.fill.grams} g ${FILLINGS[recipe.fill.id].name} hineinspritzen`];
+      if (recipe.fill.mustard) lines.fill.push('einen heimlich mit Senf füllen 😈');
+    }
+    if (recipe.balls) lines.shape = [`${recipe.balls.count} Kugeln zu je ${recipe.balls.grams} g formen`, 'schön rund rollen'];
+    if (recipe.cut) {
       lines.roll = [`Teig ${num(recipe.mm)} mm dick ausrollen`];
       lines.cut = recipe.cut.map((c) => shapeCount(c.shape, c.count));
     }
@@ -824,6 +1191,10 @@
     if (recipe.icing) {
       lines.icing = [...recipe.icing.map((d) => formatAmount(d.id, d.amount)), 'glatt rühren'];
       if (recipe.color) lines.color = [`${recipe.color.drops} Tropfen ${PIPING[recipe.color.id].name} in den Guss`];
+    }
+    if (recipe.cook) {
+      const c = recipe.cook;
+      lines.cook = [`${FILLINGS[c.fill].name}:`, ...c.items.map((d) => cookAmount(d.id, d.amount)), `aufkochen, ${c.minutes} ${c.minutes === 1 ? 'Minute' : 'Minuten'} kochen`, 'dabei immer rühren'];
     }
     if (recipe.jam) {
       const j = recipe.jam;
@@ -873,6 +1244,25 @@
         return { shapes: sanitizeCounts(d.shapes, SHAPES, 40) };
       case 'bake':
         return { temp: Math.round(clamp(d.temp, 0, 300)), minutes: Math.round(clamp(d.minutes, 0, 90) * 10) / 10 };
+      case 'shape':
+        return {
+          balls: (Array.isArray(d.balls) ? d.balls : []).slice(0, MAX_BALLS)
+            .map((b) => ({ g: Math.round(clamp(b && b.g, 0, 500)), round: Math.round(clamp(b && b.round, 0, 1) * 100) / 100 }))
+            .filter((b) => b.g > 0),
+        };
+      case 'fry': {
+        const sides = Array.isArray(d.sides) ? d.sides : [];
+        return { temp: Math.round(clamp(d.temp, 0, 300)), sides: [0, 1].map((i) => Math.round(clamp(sides[i], 0, 30) * 10) / 10) };
+      }
+      case 'fill':
+        return { fill: Object.hasOwn(FILLINGS, d.fill) ? d.fill : null, grams: Math.round(clamp(d.grams, 0, 100)), mustard: Math.round(clamp(d.mustard, 0, 40)) };
+      case 'cook':
+        return {
+          fill: Object.hasOwn(FILLINGS, d.fill) ? d.fill : null,
+          added: sanitizeCounts(d.added, COOK_ITEMS, 3000),
+          boilMinutes: Math.round(clamp(d.boilMinutes, 0, 60) * 10) / 10,
+          burnt: Math.round(clamp(d.burnt, 0, 120) * 10) / 10,
+        };
       case 'color':
         return { drops: sanitizeCounts(d.drops, PIPING, 40) };
       case 'jam':
@@ -940,14 +1330,14 @@
   }
 
   /** Grams of the right things, wrong things cost extra. */
-  function scoreAmounts(wanted, got, nameOf, pluralOf = () => false) {
+  function scoreAmounts(wanted, got, nameOf, pluralOf = () => false, unitOf = () => 'g') {
     const notes = [];
     let sum = 0;
     for (const { id, amount } of wanted) {
       const have = got[id] || 0;
       sum += Math.max(0, 1 - Math.abs(have - amount) / Math.max(amount * 0.5, 10));
       if (have === 0) notes.push(`${nameOf(id)} ${pluralOf(id) ? 'fehlen' : 'fehlt'}`);
-      else if (have !== amount) notes.push(`${have} g ${nameOf(id)} statt ${amount} g`);
+      else if (have !== amount) notes.push(`${[have, unitOf(id), nameOf(id)].filter(Boolean).join(' ')} statt ${[amount, unitOf(id)].filter(Boolean).join(' ')}`);
     }
     let score = (sum / wanted.length) * 100;
     const ids = new Set(wanted.map((w) => w.id));
@@ -957,6 +1347,23 @@
       notes.push(`${nameOf(id)} ${pluralOf(id) ? 'standen' : 'stand'} nicht im Rezept`);
     }
     return { score: Math.max(0, score), notes };
+  }
+
+  /** Half ingredients, half simmering time; burning costs. */
+  function simmerScore(ing, data, minutes) {
+    const notes = [...ing.notes];
+    let cook = 0;
+    if (data.boilMinutes <= 0) notes.push('nicht sprudelnd gekocht');
+    else {
+      const d = Math.abs(data.boilMinutes - minutes);
+      cook = 100 - 20 * Math.max(0, d - 0.2);
+      if (d >= 0.25) notes.push(`${num(data.boilMinutes)} Minuten statt ${minutes} gekocht`);
+    }
+    if (data.burnt > 0.2) {
+      cook -= 12 * data.burnt;
+      notes.push('angebrannt');
+    }
+    return { score: 0.5 * ing.score + 0.5 * Math.max(0, cook), notes };
   }
 
   function scoreStep(station, recipe, data) {
@@ -1003,6 +1410,60 @@
         result = { score: 0.4 * tempScore + 0.6 * timeScore, notes };
         break;
       }
+      case 'shape': {
+        const want = recipe.balls;
+        const got = data.balls;
+        const n = got.length;
+        if (n === 0) {
+          result = { score: 0, notes: ['keine Kugeln geformt'] };
+          break;
+        }
+        const notes = [];
+        if (n !== want.count) notes.push(`${n} ${n === 1 ? 'Kugel' : 'Kugeln'} statt ${want.count}`);
+        const mean = (f) => got.reduce((sum, b) => sum + f(b), 0) / n;
+        const weight = mean((b) => Math.max(0, 1 - Math.max(0, Math.abs(b.g - want.grams) - 2) / (want.grams * 0.5)));
+        const off = got.filter((b) => Math.abs(b.g - want.grams) > 2).map((b) => b.g).sort((a, b) => a - b);
+        if (off.length) notes.push(`${off[0] === off[off.length - 1] ? off[0] : `${off[0]} bis ${off[off.length - 1]}`} g statt ${want.grams} g`);
+        const round = mean((b) => b.round);
+        if (got.some((b) => b.round < 0.95)) notes.push('nicht ganz rund gerollt');
+        result = { score: (40 * Math.min(n, want.count)) / Math.max(n, want.count) + 40 * weight + 20 * round, notes };
+        break;
+      }
+      case 'fry': {
+        const f = recipe.fry;
+        const notes = [];
+        const dT = Math.abs(data.temp - f.temp);
+        const fried = data.sides[0] + data.sides[1] > 0;
+        // The oil cools down when the dough goes in, so a few degrees are free.
+        if (fried && dT > 6) notes.push(`Fett im Schnitt ${data.temp} °C statt ${f.temp} °C`);
+        let score = fried ? 0.3 * Math.max(0, 100 - 4 * Math.max(0, dT - 6)) : 0;
+        if (!fried) notes.push('gar nicht frittiert');
+        else if (data.sides[1] === 0) notes.push('nicht gewendet');
+        data.sides.forEach((minutes, i) => {
+          const off = Math.abs(minutes - f.minutes);
+          score += 0.35 * Math.max(0, 100 - 50 * Math.max(0, off - 0.2));
+          if (minutes > 0 && off >= 0.25) notes.push(`${i + 1}. Seite ${num(minutes)} statt ${num(f.minutes)} Minuten`);
+        });
+        result = { score: fried ? score : 0, notes };
+        break;
+      }
+      case 'fill': {
+        const f = recipe.fill;
+        const notes = [];
+        let score = 0;
+        if (data.fill === f.id) score += 50;
+        else notes.push(data.fill ? `${FILLINGS[data.fill].name} statt ${FILLINGS[f.id].name}` : 'nicht gefüllt');
+        const off = Math.abs(data.grams - f.grams);
+        if (data.fill) score += 50 * Math.max(0, 1 - Math.max(0, off - 1) / 15);
+        if (data.fill && off > 1) notes.push(`${data.grams} g statt ${f.grams} g`);
+        if (data.grams > BURST_GRAMS) notes.push('zu voll – geplatzt!');
+        if (data.mustard !== f.mustard) {
+          score -= 25;
+          notes.push(f.mustard ? (data.mustard ? `Senf in ${data.mustard} statt in einem` : 'der Senf-Berliner fehlt') : 'Senf stand nicht im Rezept 😈');
+        }
+        result = { score, notes };
+        break;
+      }
       case 'color': {
         const want = recipe.color;
         const right = data.drops[want.id] || 0;
@@ -1017,6 +1478,18 @@
         result = { score: 100 - 25 * Math.abs(right - want.drops) - 30 * wrong, notes };
         break;
       }
+      case 'cook': {
+        const c = recipe.cook;
+        if (data.fill !== c.fill) {
+          result = { score: 0, notes: [data.fill && Object.keys(data.added).length ? `${FILLINGS[data.fill].name} statt ${FILLINGS[c.fill].name}` : 'keine Füllung gekocht'] };
+          break;
+        }
+        const plural = (id) => !!(COOK_ITEMS[id].plural || COOK_ITEMS[id].fruit);
+        const unit = (id) => (COOK_ITEMS[id].unit === 'Stk' ? '' : COOK_ITEMS[id].unit);
+        result = simmerScore(scoreAmounts(c.items, data.added, (id) => COOK_ITEMS[id].name, plural, unit), data, c.minutes);
+        result.notes = result.notes.map((n) => n.replace(/^1 Eier/, '1 Ei'));
+        break;
+      }
       case 'jam': {
         const j = recipe.jam;
         const ing = scoreAmounts(
@@ -1025,19 +1498,7 @@
           (id) => JAM_ITEMS[id].name,
           (id) => !!FRUITS[id],
         );
-        const notes = [...ing.notes];
-        let cook = 0;
-        if (data.boilMinutes <= 0) notes.push('nicht sprudelnd gekocht');
-        else {
-          const d = Math.abs(data.boilMinutes - j.minutes);
-          cook = 100 - 20 * Math.max(0, d - 0.2);
-          if (d >= 0.25) notes.push(`${num(data.boilMinutes)} Minuten statt ${j.minutes} gekocht`);
-        }
-        if (data.burnt > 0.2) {
-          cook -= 12 * data.burnt;
-          notes.push('angebrannt');
-        }
-        result = { score: 0.5 * ing.score + 0.5 * Math.max(0, cook), notes };
+        result = simmerScore(ing, data, j.minutes);
         break;
       }
       case 'choc': {
@@ -1189,9 +1650,9 @@
         let both = 0;
         for (const s of want) {
           if (got.has(s)) both++;
-          else notes.push(`${SPRINKLES[s].name} fehlen`);
+          else notes.push(`${SPRINKLES[s].name} ${SPRINKLES[s].mass ? 'fehlt' : 'fehlen'}`);
         }
-        for (const s of got) if (!want.has(s)) notes.push(`${SPRINKLES[s].name} standen nicht im Rezept`);
+        for (const s of got) if (!want.has(s)) notes.push(`${SPRINKLES[s].name} ${SPRINKLES[s].mass ? 'stand' : 'standen'} nicht im Rezept`);
         const union = new Set([...want, ...got]).size;
         result = { score: union ? (100 * both) / union : 100, notes };
         if (recipe.side) {
@@ -1250,6 +1711,15 @@
     return mix('#5e3216', '#1e120b', Math.min(1, (d - 1.6) / 0.6));
   }
 
+  /** The same for hot oil: a warmer, deeper golden brown than from the oven. */
+  function friedColor(base, doneness) {
+    const d = Math.max(0, doneness);
+    const golden = mix(base, '#a8560f', 0.68);
+    if (d <= 1) return mix(mix(base, '#fff3dc', 0.4), golden, d);
+    if (d <= 1.6) return mix(golden, '#5e3216', (d - 1) / 0.6);
+    return bakedColor(base, d);
+  }
+
   function glazeColor(drops = {}) {
     let total = 0;
     const sum = [0, 0, 0];
@@ -1267,11 +1737,18 @@
   /** How the cookies of one player look, from their recorded steps. */
   function lookOf(steps, recipe) {
     const s = steps || {};
+    const kind = (recipe && recipe.kind) || 'cookie';
     const dough = s.dough ? s.dough.added : {};
     const shapes = s.cut ? s.cut.shapes : {};
     let doneness = 0;
     if (s.bake && recipe) {
       doneness = (s.bake.minutes / recipe.bake.minutes) * (Math.max(1, s.bake.temp) / recipe.bake.temp) ** 2;
+    }
+    let sides = null;
+    if (kind === 'berliner') {
+      const f = recipe.fry;
+      sides = s.fry ? s.fry.sides.map((m) => (m / f.minutes) * (Math.max(1, s.fry.temp) / f.temp) ** 2) : [0, 0];
+      doneness = Math.max(...sides);
     }
     let glaze = null;
     if (s.icing && s.icing.added.puderzucker) {
@@ -1306,7 +1783,6 @@
       if (s.choc.melt < 0.8) texture = 'lumpy';
       glaze = { color, opacity: 1, texture };
     }
-    const kind = (recipe && recipe.kind) || 'cookie';
     const look = {
       kind,
       shapes,
@@ -1318,7 +1794,20 @@
       sprinkles: s.sprinkle ? s.sprinkle.sprinkles : [],
       sideSprinkles: s.sprinkle && s.sprinkle.side ? s.sprinkle.side : [],
     };
-    if (kind !== 'cookie') {
+    if (kind === 'berliner') {
+      const balls = s.shape ? s.shape.balls : [];
+      look.shapes = balls.length ? { kreis: balls.length } : {};
+      look.balls = balls.map((b) => ({ k: clamp(Math.cbrt(b.g / 50), 0.72, 1.3), round: b.round }));
+      // The first side fried ends up on top after turning.
+      look.sides = sides;
+      look.color = friedColor(look.dough, sides[0]);
+      look.under = friedColor(look.dough, sides[1]);
+      look.fill = s.fill && s.fill.fill && s.fill.grams
+        ? { id: s.fill.fill, color: s.cook && s.cook.burnt > 1 ? mix(FILLINGS[s.fill.fill].color, '#2a1208', 0.45) : FILLINGS[s.fill.fill].color, grams: s.fill.grams, burst: s.fill.grams > BURST_GRAMS }
+        : null;
+      look.mustard = s.fill ? s.fill.mustard : 0;
+    }
+    if (kind === 'cake' || kind === 'torte') {
       const form = (s.form && s.form.form) || (recipe && recipe.form) || 'springform';
       look.form = form;
       look.shapes = { [FORMS[form].shape]: 1 };
@@ -1359,10 +1848,19 @@
       this.freeJam = false;
     }
 
+    /** The New Year's edition can end while a room is open. */
+    checkSeason() {
+      if (freeKinds().includes(this.freeKind)) return;
+      this.freeKind = 'cookie';
+      this.freeJam = false;
+    }
+
     setFree(kind, jam) {
       if (this.phase !== 'lobby' && this.phase !== 'results') return;
-      if (FREE_KINDS.includes(kind)) this.freeKind = kind;
+      if (freeKinds().includes(kind)) this.freeKind = kind;
       this.freeJam = !!jam;
+      // Berliner always come with a filling: unticking it means baking something else.
+      if (this.freeKind === 'berliner' && !this.freeJam) this.freeKind = 'cookie';
       this.broadcastState();
     }
 
@@ -1389,10 +1887,12 @@
     }
 
     broadcastState() {
+      this.checkSeason();
       this.broadcast({
         type: 'state',
         phase: this.phase,
         mode: this.mode,
+        season: seasonOf(),
         freeKind: this.freeKind,
         freeJam: this.freeJam,
         round: this.round,
@@ -1419,6 +1919,7 @@
       this.round++;
       this.roundId = randomHex(4);
       // Any recipe at random, just not the same one twice in a row.
+      this.checkSeason();
       this.recipe = this.mode === 'free' ? makeFreeRecipe(this.freeKind, this.freeJam) : makeRecipe({ avoid: this.recipe ? [this.recipe.title] : [] });
       this.results = null;
       for (const p of this.players.values()) {
@@ -1682,6 +2183,19 @@
     scoredOf,
     FREE_CATEGORIES,
     FREE_KINDS,
+    freeKinds,
+    SEASON,
+    seasonOf,
+    BERLINER,
+    CLASSICS,
+    TARTES,
+    MAX_BALLS,
+    doughMass,
+    FILLINGS,
+    COOK_ITEMS,
+    cookAmount,
+    MUSTARD,
+    BURST_GRAMS,
     COATS,
     makeFreeRecipe,
     scoreFree,
@@ -1698,6 +2212,7 @@
     scoreStep,
     lookOf,
     bakedColor,
+    friedColor,
     doughColor,
     glazeColor,
     mix,

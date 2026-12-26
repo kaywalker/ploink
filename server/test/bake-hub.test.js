@@ -52,10 +52,13 @@ function perfectSteps(recipe) {
   const amounts = (list) => Object.fromEntries(list.map((d) => [d.id, d.amount]));
   const steps = {
     dough: { added: amounts(recipe.dough), stir: 1 },
-    bake: { temp: recipe.bake.temp, minutes: recipe.bake.minutes },
     sprinkle: { sprinkles: recipe.sprinkles, side: recipe.kind === 'cake' && recipe.side ? recipe.side : [] },
     plate: {},
   };
+  if (recipe.bake) steps.bake = { temp: recipe.bake.temp, minutes: recipe.bake.minutes };
+  if (recipe.balls) steps.shape = { balls: Array.from({ length: recipe.balls.count }, () => ({ g: recipe.balls.grams, round: 1 })) };
+  if (recipe.fry) steps.fry = { temp: recipe.fry.temp, sides: [recipe.fry.minutes, recipe.fry.minutes] };
+  if (recipe.fill) steps.fill = { fill: recipe.fill.id, grams: recipe.fill.grams, mustard: recipe.fill.mustard };
   if (recipe.cut) {
     steps.roll = { mm: recipe.mm };
     steps.cut = { shapes: Object.fromEntries(recipe.cut.map((c) => [c.shape, c.count])) };
@@ -77,6 +80,7 @@ function perfectSteps(recipe) {
       side: Object.fromEntries((recipe.side || []).map((t) => [t.id, t.count])),
     };
   }
+  if (recipe.cook) steps.cook = { fill: recipe.cook.fill, added: amounts(recipe.cook.items), boilMinutes: recipe.cook.minutes, burnt: 0 };
   if (recipe.jam) {
     const j = recipe.jam;
     steps.jam = { added: { [j.fruit]: j.fruitG, gelierzucker: j.sugarG }, boilMinutes: j.minutes, burnt: 0 };
@@ -156,7 +160,7 @@ async function testScoring() {
   assert.equal(hub.lookOf({ choc: { added: { [choc.choc.kind]: 100 }, melt: 1, maxTemp: 80, overheat: 4 } }, choc).glaze.texture, 'lumpy');
 
   // Any kind at random, harder recipes on higher difficulty, no repeats.
-  const kinds = new Set(Array.from({ length: 200 }, () => hub.makeRecipe().type));
+  const kinds = new Set(Array.from({ length: 400 }, () => hub.makeRecipe({ season: null }).type));
   assert.deepEqual([...kinds].sort(), Object.keys(hub.TYPES).sort(), 'every kind comes up');
   assert.equal(hub.makeRecipe({ type: 'butter', level: 0 }).cut.length, 1);
   assert.equal(hub.makeRecipe({ type: 'butter', level: 3 }).cut.length, 3);
@@ -250,10 +254,11 @@ async function testDuel() {
   const waiting = await ben.next((m) => m.type === 'state' && m.players.find((p) => p.id === joinedA.you).finished);
   assert.equal(waiting.phase, 'baking');
 
-  // Ben bakes too hot and forgets the sprinkles.
+  // Ben bakes (or fries) too hot and forgets the sprinkles.
   for (const station of recipe.stations) {
     let data = perfect[station];
     if (station === 'bake') data = { temp: recipe.bake.temp + 30, minutes: recipe.bake.minutes };
+    if (station === 'fry') data = { ...data, temp: recipe.fry.temp + 30 };
     if (station === 'jam') data = { ...data, burnt: 2 };
     if (station === 'sprinkle') data = { sprinkles: [] };
     ben.send({ type: 'step', station, data });
@@ -262,7 +267,7 @@ async function testDuel() {
   assert.equal(results.winner, joinedA.you);
   assert.equal(results.players[0].total, 100);
   assert.ok(results.players[1].total < 100);
-  assert.ok(results.players[1].scores.bake.notes[0].includes('°C'));
+  assert.ok((results.players[1].scores.bake || results.players[1].scores.fry).notes[0].includes('°C'));
   assert.ok(results.prize && results.prize.id !== 'ruehrloeffel', 'prize is a utensil Anna does not own yet');
   assert.equal((await ben.next(isType('results'))).winner, joinedA.you);
 
@@ -391,8 +396,160 @@ async function testFreeMode() {
   console.log('ok free mode');
 }
 
+/** The New Year's edition runs from 26 December 2026 up to 10 January 2027 (German time). */
+async function testSeason() {
+  const at = (iso) => hub.seasonOf(Date.parse(iso));
+  const forced = hub.CONFIG.season;
+  hub.CONFIG.season = undefined;
+  assert.equal(at('2026-12-25T23:59:59+01:00'), null);
+  assert.equal(at('2026-12-26T00:00:00+01:00'), 'silvester');
+  assert.equal(at('2027-01-09T23:59:59+01:00'), 'silvester');
+  assert.equal(at('2027-01-10T00:00:00+01:00'), null);
+  assert.equal(at('2027-12-28T12:00:00+01:00'), null);
+  hub.CONFIG.season = forced;
+
+  // In season every kind of Berliner comes up, afterwards only the classic one.
+  const titles = (season, n) => new Set(Array.from({ length: n }, () => hub.makeRecipe({ season })).filter((r) => r.kind === 'berliner').map((r) => r.title));
+  assert.equal(titles('silvester', 3000).size, hub.BERLINER.length);
+  assert.deepEqual([...titles(null, 600)], ['Klassische Berliner']);
+  // Anything but Berliner is rare in season.
+  const share = Array.from({ length: 3000 }, () => hub.makeRecipe({ season: 'silvester' })).filter((r) => r.kind === 'berliner').length / 3000;
+  assert.ok(share > 0.86 && share < 0.97, `share of Berliner in season ${share}`);
+  assert.deepEqual(hub.freeKinds('silvester'), ['cookie', 'cake', 'torte', 'berliner']);
+  assert.deepEqual(hub.freeKinds(null), ['cookie', 'cake', 'torte']);
+
+  // Every Berliner can be baked perfectly and has text for every station.
+  const seen = new Set();
+  for (let i = 0; i < 1500; i++) {
+    const r = hub.makeRecipe({ type: 'berliner', season: 'silvester' });
+    seen.add(r.title);
+    const p = perfectSteps(r);
+    for (const station of hub.scoredOf(r)) {
+      const result = hub.scoreStep(station, r, hub.sanitizeStep(station, p[station]));
+      assert.equal(result.score, 100, `${r.title}/${station} perfect: ${result.notes}`);
+      assert.deepEqual(result.notes, []);
+    }
+    const lines = hub.recipeSteps(r);
+    for (const station of r.stations) assert.ok(lines[station] && lines[station].length, `${r.title} has text for ${station}`);
+    assert.ok(!r.stations.includes('roll') && !r.stations.includes('cut'), 'Berliner are shaped by hand');
+    const mass = hub.doughMass(p.dough.added);
+    assert.ok(r.balls.count >= 4 && r.balls.count * r.balls.grams <= mass, `${r.balls.count} x ${r.balls.grams} g out of ${mass} g`);
+    assert.equal(r.stations.indexOf('cook') + 1, r.stations.indexOf('fill'), 'every filling is cooked by hand');
+    assert.equal(r.cook.fill, r.fill.id);
+    for (const item of r.cook.items) assert.equal(item.amount % hub.COOK_ITEMS[item.id].portion, 0, `${r.title}: ${item.amount} ${item.id} can be reached`);
+  }
+  assert.equal(seen.size, hub.BERLINER.length);
+
+  // The classics and tartes can be baked perfectly too.
+  for (const [type, list] of [['classic', hub.CLASSICS], ['tarte', hub.TARTES]]) {
+    const names = new Set();
+    for (let i = 0; i < 600; i++) {
+      const c = hub.makeRecipe({ type, season: null });
+      names.add(c.title);
+      const p = perfectSteps(c);
+      for (const station of hub.scoredOf(c)) {
+        const result = hub.scoreStep(station, c, hub.sanitizeStep(station, p[station]));
+        assert.equal(result.score, 100, `${c.title}/${station} perfect: ${result.notes}`);
+      }
+    }
+    assert.equal(names.size, list.length, `every ${type} comes up`);
+  }
+
+  // Shaping: number, weight and roundness count.
+  const ballRecipe = hub.makeRecipe({ type: 'berliner', season: 'silvester' });
+  const shaped = (balls) => hub.scoreStep('shape', ballRecipe, hub.sanitizeStep('shape', { balls }));
+  const exact = perfectSteps(ballRecipe).shape.balls;
+  assert.ok(shaped(exact.slice(1)).notes.some((n) => n.includes('statt')));
+  assert.ok(shaped(exact.map((b) => ({ ...b, round: 0 }))).score === 80);
+  assert.ok(shaped(exact.map((b) => ({ ...b, g: b.g * 2 }))).score <= 60);
+  assert.equal(shaped([]).score, 0);
+  assert.equal(hub.sanitizeStep('shape', { balls: Array(99).fill({ g: 1e9, round: 7 }) }).balls.length, hub.MAX_BALLS);
+  assert.deepEqual(hub.sanitizeStep('shape', { balls: [null, { g: 50 }, 'x'] }), { balls: [{ g: 50, round: 0 }] });
+
+  // Cooking the filling: wrong one, missing or burnt.
+  const vanilla = { ...ballRecipe, cook: { fill: 'zitrone', items: [{ id: 'zitrone', amount: 75 }, { id: 'eier', amount: 2 }], minutes: 2 } };
+  const cook = (data) => hub.scoreStep('cook', vanilla, hub.sanitizeStep('cook', data));
+  assert.equal(cook({ fill: 'zitrone', added: { zitrone: 75, eier: 2 }, boilMinutes: 2 }).score, 100);
+  assert.deepEqual(cook({ fill: 'zitrone', added: { zitrone: 50, eier: 1 }, boilMinutes: 2 }).notes, ['50 ml Zitronensaft statt 75 ml', '1 Ei statt 2']);
+  assert.deepEqual(cook({ fill: 'nougat', added: { sahne: 100 }, boilMinutes: 2 }), { score: 0, notes: ['Nougatcreme statt Zitronencreme'] });
+  assert.equal(cook({}).score, 0);
+  assert.ok(cook({ fill: 'zitrone', added: { zitrone: 75, eier: 2 }, boilMinutes: 2, burnt: 3 }).notes.includes('angebrannt'));
+  assert.deepEqual(hub.sanitizeStep('cook', { fill: 'constructor', added: { gift: 4, milch: 100 } }), { fill: null, added: { milch: 100 }, boilMinutes: 0, burnt: 0 });
+
+  // Frying and filling: what goes wrong costs points and shows.
+  let r;
+  do r = hub.makeRecipe({ type: 'berliner', season: 'silvester' }); while (r.fill.mustard);
+  const oneSide = hub.scoreStep('fry', r, hub.sanitizeStep('fry', { temp: r.fry.temp, sides: [r.fry.minutes, 0] }));
+  assert.ok(oneSide.score < 70 && oneSide.notes.includes('nicht gewendet'), `one side ${oneSide.score}`);
+  assert.equal(hub.scoreStep('fry', r, hub.sanitizeStep('fry', {})).score, 0);
+  const wrong = Object.keys(hub.FILLINGS).find((f) => f !== r.fill.id);
+  const burst = hub.scoreStep('fill', r, hub.sanitizeStep('fill', { fill: wrong, grams: 55, mustard: 1 }));
+  assert.ok(burst.score === 0 && burst.notes.length === 4, `burst ${burst.score} ${burst.notes}`);
+  assert.deepEqual(hub.sanitizeStep('fill', { fill: '__proto__', grams: 1e9, mustard: -3 }), { fill: null, grams: 100, mustard: 0 });
+  assert.deepEqual(hub.sanitizeStep('fry', { temp: 170, sides: 'x' }), { temp: 170, sides: [0, 0] });
+  const look = hub.lookOf({ ...perfectSteps(r), fry: { temp: r.fry.temp, sides: [r.fry.minutes, r.fry.minutes * 2] }, fill: { fill: r.fill.id, grams: 55, mustard: 0 } }, r);
+  assert.equal(look.kind, 'berliner');
+  assert.ok(look.fill.burst && look.color !== look.under);
+  const roulette = { ...r, fill: { ...r.fill, mustard: 1 } };
+  assert.ok(hub.scoreStep('fill', roulette, { fill: r.fill.id, grams: r.fill.grams, mustard: 0 }).notes.includes('der Senf-Berliner fehlt'));
+
+  // The jury.
+  const free = hub.makeFreeRecipe('berliner');
+  assert.ok(free.stations.includes('cook') && free.stations.includes('shape'), 'always with a filling of their own');
+  for (const id of free.stations) assert.ok(hub.recipeSteps(free)[id].length, `tip for ${id}`);
+  const nice = {
+    dough: { added: { mehl: 300, zucker: 50, butter: 50, eier: 2, milch: 8, hefe: 7, vanille: 8 }, stir: 1 },
+    shape: { balls: [50, 52, 49, 55, 50, 47].map((g) => ({ g, round: 1 })) }, fry: { temp: 170, sides: [3, 3] },
+    cook: { fill: 'kirsche', added: { kirsche: 300, gelierzucker: 150 }, boilMinutes: 4, burnt: 0 },
+    fill: { fill: 'kirsche', grams: 20, mustard: 1 },
+    icing: { added: { puderzucker: 150, zitrone: 3 }, stir: 1 }, color: { drops: { blau: 2 } },
+    sprinkle: { sprinkles: ['gold', 'sterne'] },
+  };
+  const good = hub.scoreFree(nice, free);
+  assert.ok(good.total >= 85, `nice Berliner ${good.total}`);
+  assert.ok(hub.lookOf(nice, free).glaze.color !== hub.FRUITS.kirsche.color, 'the glaze is the icing, not the jam');
+  // Something else than marmalade is just as fine.
+  const pudding = hub.scoreFree({ ...nice, cook: { fill: 'vanille', added: { milch: 300, zucker: 50, staerke: 30, vanille: 8 }, boilMinutes: 2, burnt: 0 }, fill: { ...nice.fill, fill: 'vanille' } }, free);
+  assert.ok(pudding.total >= good.total - 2, `pudding ${pudding.total}`);
+  const thin = hub.scoreFree({ ...nice, cook: { fill: 'kirsche', added: { kirsche: 300 }, boilMinutes: 0, burnt: 0 } }, free);
+  assert.ok(thin.scores.geschmack.score < good.scores.geschmack.score && thin.scores.geschmack.notes.includes('in der Füllung fehlt Gelierzucker'));
+  const bad = hub.scoreFree({ ...nice, fry: { temp: 170, sides: [3, 0] }, fill: { fill: null, grams: 0, mustard: 0 } }, free);
+  assert.ok(bad.total < good.total - 10 && bad.scores.backkunst.notes.includes('das Wenden vergessen'));
+  assert.equal(hub.scoreFree({}, free).total, 0);
+
+  // A room: Berliner can be picked in season and vanish when it ends.
+  hub.CONFIG.season = 'silvester';
+  const a = fakeClient('season');
+  a.send({ type: 'join', code: '60', name: 'S', token: 'season-token-a' });
+  assert.equal((await a.next(isType('state'))).season, 'silvester');
+  a.send({ type: 'mode', mode: 'free' });
+  a.send({ type: 'free', kind: 'berliner', jam: true });
+  await a.next((m) => m.type === 'state' && m.freeKind === 'berliner' && m.freeJam);
+  a.send({ type: 'free', kind: 'berliner', jam: false }); // no Berliner without a filling
+  await a.next((m) => m.type === 'state' && m.freeKind === 'cookie' && !m.freeJam);
+  a.send({ type: 'free', kind: 'berliner', jam: true });
+  await a.next((m) => m.type === 'state' && m.freeKind === 'berliner');
+  hub.CONFIG.season = null;
+  a.send({ type: 'start' });
+  const after = await a.next(phase('baking'));
+  assert.equal(after.recipe.kind, 'cookie');
+  assert.equal(after.season, null);
+  a.socket.close();
+  await new Promise((resolve) => setTimeout(resolve, 150));
+  a.drain();
+  const b = fakeClient('season-b');
+  b.send({ type: 'join', code: '61', name: 'S', token: 'season-token-b' });
+  b.drain();
+  b.send({ type: 'free', kind: 'berliner', jam: true });
+  assert.notEqual((await b.next(isType('state'))).freeKind, 'berliner');
+  b.socket.close();
+  hub.CONFIG.season = forced;
+  console.log('ok season');
+}
+
 (async () => {
   await testScoring();
+  await testSeason();
   await testFreeMode();
   await testDuel();
   await testRejoinAndLeave();
