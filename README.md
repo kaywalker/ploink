@@ -50,7 +50,8 @@ the same two-digit room code.
   (a prize from 90 %). Every round brings a random recipe and difficulty: cookies with icing,
   marmalade cookies (cook jam on the stove), chocolate cookies (water bath), cakes (pick and grease
   the tin, glaze, decorate top and side) and cream tortes (cut the sponge into layers, whip cream,
-  roast crunch in a pan, stack the layers, decorate top and side). Results show a percentage and
+  roast crunch in a pan, stack the layers, coat it in a cream colour of your choice, decorate top
+  and side). Results show a percentage and
   a school grade. In the **free mode** (lobby switch) there is no recipe: choose cookies, cake or
   torte, with or without marmalade, and a jury rates taste, baking, decoration and creativity.
 - **Pong** (`index.html`): a paddle at the bottom; the ball drops in from the top, bounces

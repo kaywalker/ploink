@@ -51,6 +51,7 @@
     cream: { title: 'Sahne schlagen', icon: '🥛' },
     crunch: { title: 'Crunch rösten', icon: '🥜' },
     assemble: { title: 'Torte schichten', icon: '🎂' },
+    coat: { title: 'Torte einstreichen', icon: '🖌️' },
     top: { title: 'Torte verzieren', icon: '🍒' },
     sprinkle: { title: 'Verzieren', icon: '✨' },
     plate: { title: 'Anrichten', icon: '🍽️' },
@@ -152,12 +153,22 @@
     { id: 'honig', title: 'Honigkuchen', amounts: [60, 80, 100] },
   ];
   const TORTES = [
-    { id: 'krokant', title: 'Krokant-Sahnetorte', fruit: null, crunch: true },
-    { id: 'erdbeer', title: 'Erdbeer-Sahnetorte', fruit: 'erdbeere', crunch: false },
-    { id: 'schwarzwald', title: 'Schwarzwälder Kirschtorte', fruit: 'kirsche', crunch: false, cocoa: true, raspel: true },
-    { id: 'himbeer', title: 'Himbeer-Crunch-Torte', fruit: 'himbeere', crunch: true },
-    { id: 'nuss', title: 'Haselnuss-Crunch-Torte', fruit: null, crunch: true, nut: 'haselnuss', cocoa: true, raspel: true },
+    { id: 'krokant', title: 'Krokant-Sahnetorte', fruit: null, crunch: true, coats: ['sahne', 'karamell'] },
+    { id: 'erdbeer', title: 'Erdbeer-Sahnetorte', fruit: 'erdbeere', crunch: false, coats: ['erdbeer', 'sahne'] },
+    { id: 'schwarzwald', title: 'Schwarzwälder Kirschtorte', fruit: 'kirsche', crunch: false, cocoa: true, raspel: true, coats: ['sahne'] },
+    { id: 'himbeer', title: 'Himbeer-Crunch-Torte', fruit: 'himbeere', crunch: true, coats: ['erdbeer', 'blaubeer', 'sahne'] },
+    { id: 'nuss', title: 'Haselnuss-Crunch-Torte', fruit: null, crunch: true, nut: 'haselnuss', cocoa: true, raspel: true, coats: ['schoko', 'karamell'] },
   ];
+  // What the outside of a torte is spread with.
+  const COATS = {
+    sahne: { name: 'Sahne', color: '#fdfcf7' },
+    schoko: { name: 'Schokocreme', color: '#6b3f24' },
+    erdbeer: { name: 'Erdbeercreme', color: '#f6a6c1' },
+    pistazie: { name: 'Pistaziencreme', color: '#b9d98a' },
+    zitrone: { name: 'Zitronencreme', color: '#fbe58a' },
+    blaubeer: { name: 'Blaubeercreme', color: '#b39ddb' },
+    karamell: { name: 'Karamellcreme', color: '#d9a066' },
+  };
   const LAYER_ITEMS = {
     boden: { name: 'Boden' },
     sahne: { name: 'Sahne' },
@@ -427,8 +438,9 @@
       order,
       top,
       side,
+      coat: pick(v.coats, rng),
       sprinkles: [],
-      stations: ['dough', 'form', 'bake', 'layers', 'cream', ...(v.crunch ? ['crunch'] : []), 'assemble', 'top', 'plate'],
+      stations: ['dough', 'form', 'bake', 'layers', 'cream', ...(v.crunch ? ['crunch'] : []), 'assemble', 'coat', 'top', 'plate'],
     };
     if (v.crunch) {
       recipe.crunch = { nut: v.nut || pick(['mandeln', 'haselnuss', 'kokos'], rng), nutG: between(50, 150, 25, rng), zuckerG: between(30, 60, 10, rng), butterG: between(10, 20, 10, rng) };
@@ -475,6 +487,7 @@
     jam: ['Früchte und Gelierzucker', 'sprudelnd kochen und rühren'],
     assemble: ['Böden, Sahne, Früchte, Crunch – ganz wie du magst'],
     top: ['oben und am Rand verzieren'],
+    coat: ['eine Cremefarbe aussuchen', 'oben und rundherum glatt einstreichen'],
     roll: ['3 bis 7 mm sind ideal'],
     cut: ['so viele Formen, wie du magst'],
     bake: ['bei 160 bis 200 °C', 'goldbraun wieder rausholen'],
@@ -493,7 +506,7 @@
     const stations = {
       cookie: ['dough', 'roll', 'cut', 'bake', ...(jam ? ['jam'] : ['icing', 'color']), 'sprinkle', 'plate'],
       cake: ['dough', 'form', 'bake', jam ? 'jam' : 'icing', 'sprinkle', 'plate'],
-      torte: ['dough', 'form', 'bake', 'layers', 'cream', 'crunch', ...(jam ? ['jam'] : []), 'assemble', 'top', 'plate'],
+      torte: ['dough', 'form', 'bake', 'layers', 'cream', 'crunch', ...(jam ? ['jam'] : []), 'assemble', 'coat', 'top', 'plate'],
     }[k];
     const names = { cookie: 'Plätzchen', cake: 'Kuchen', torte: 'Torte' };
     return {
@@ -635,6 +648,10 @@
       else if (sideCount > 0) up(deco, 10, 'Rand ein bisschen verziert');
       else deco.notes.push('Rand nicht verziert');
       if (look.cream && look.cream.texture === 'smooth') up(deco, 10);
+      if (look.coat) {
+        if (look.coat.top >= 0.85 && look.coat.side >= 0.85) up(deco, 10, 'sauber eingestrichen');
+        else down(deco, 10, 'der Biskuit schaut noch raus');
+      } else if (s.coat) down(deco, 10, 'nicht eingestrichen');
     } else {
       if (look.glaze) {
         up(deco, 30);
@@ -661,6 +678,7 @@
       const kinds = new Set([...Object.keys(look.toppings || {}), ...Object.keys(look.side || {})]).size;
       up(crea, Math.min(25, kinds * 6), kinds >= 4 ? 'viele verschiedene Verzierungen' : '');
       if (s.jam && Object.keys(s.jam.added).length) up(crea, 5);
+      if (look.coat && look.coat.id !== 'sahne') up(crea, 8, `mit ${COATS[look.coat.id].name}`);
     } else {
       if (s.jam && Object.keys(s.jam.added).length) up(crea, 15, 'Marmeladenglasur');
       up(crea, Math.min(3, look.sprinkles.length) * 8);
@@ -798,6 +816,7 @@
       lines.crunch = [`${c.nutG} g ${CRUNCH_ITEMS[c.nut].name}`, `${c.zuckerG} g Zucker`, `${c.butterG} g Butter`, 'in der Pfanne goldbraun rösten, dabei rühren'];
     }
     if (recipe.order) lines.assemble = ['von unten nach oben:', ...recipe.order.map((id, i) => `${i + 1}. ${LAYER_ITEMS[id].name}`)];
+    if (recipe.coat) lines.coat = [`mit ${COATS[recipe.coat].name} einstreichen`, 'oben und rundherum'];
     if (recipe.top) {
       const n = (t) => `${t.count} ${t.count === 1 ? TOPPINGS[t.id].one : TOPPINGS[t.id].many}`;
       lines.top = [...recipe.top.map((t) => `oben: ${n(t)}`), ...(recipe.side || []).map((t) => `Rand: ${n(t)}`)];
@@ -886,6 +905,8 @@
         return { layers: (Array.isArray(d.layers) ? d.layers : []).filter((id) => Object.hasOwn(LAYER_ITEMS, id)).slice(0, 24) };
       case 'top':
         return { items: sanitizeCounts(d.items, TOPPINGS, 80), side: sanitizeCounts(d.side, TOPPINGS, 80) };
+      case 'coat':
+        return { coat: Object.hasOwn(COATS, d.coat) ? d.coat : null, top: Math.round(clamp(d.top, 0, 1) * 100) / 100, side: Math.round(clamp(d.side, 0, 1) * 100) / 100 };
       default:
         return {};
     }
@@ -1103,6 +1124,17 @@
         result = { score: 0.5 * ing.score + 0.5 * Math.max(0, roast), notes };
         break;
       }
+      case 'coat': {
+        const notes = [];
+        let score = 0;
+        if (data.coat === recipe.coat) score += 40;
+        else notes.push(`${data.coat ? COATS[data.coat].name : 'keine Creme'} statt ${COATS[recipe.coat].name}`);
+        score += 30 * Math.min(1, data.top / 0.9) + 30 * Math.min(1, data.side / 0.9);
+        if (data.top < 0.85) notes.push(`oben nur zu ${Math.round(data.top * 100)} % eingestrichen`);
+        if (data.side < 0.85) notes.push(`Rand nur zu ${Math.round(data.side * 100)} % eingestrichen`);
+        result = { score, notes };
+        break;
+      }
       case 'assemble': {
         const want = recipe.order;
         const got = data.layers;
@@ -1299,6 +1331,7 @@
       look.layers = s.assemble ? s.assemble.layers : [];
       look.toppings = s.top ? s.top.items : {};
       look.side = s.top && s.top.side ? s.top.side : {};
+      look.coat = s.coat && s.coat.coat ? { id: s.coat.coat, color: COATS[s.coat.coat].color, top: s.coat.top, side: s.coat.side } : null;
       look.jamColor = s.jam && Object.keys(s.jam.added).some((id) => FRUITS[id])
         ? FRUITS[Object.entries(s.jam.added).filter(([id]) => FRUITS[id]).sort((a, b) => b[1] - a[1])[0][0]].color
         : '#c2185b';
@@ -1649,6 +1682,7 @@
     scoredOf,
     FREE_CATEGORIES,
     FREE_KINDS,
+    COATS,
     makeFreeRecipe,
     scoreFree,
     STATION_INFO,
